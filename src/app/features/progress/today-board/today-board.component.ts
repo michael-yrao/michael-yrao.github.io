@@ -216,8 +216,15 @@ export class TodayBoardComponent {
   readonly canGoNext = this.weekNav.canGoNext;
 
   readonly days = computed(() => this.weekNav.displayedSchedule().days);
-  /** An owner whose repo has no schedule yet gets the setup link instead of an empty strip. */
-  readonly needsSetup = computed(() => this.isOwnRepo() && !this.schedule());
+  /** An owner whose repo has truly never had a week (no current schedule and a loaded, empty history)
+   *  gets the setup link; a missing current week with archived weeks still shows the board. */
+  readonly needsSetup = computed(
+    () =>
+      this.isOwnRepo() &&
+      !this.schedule() &&
+      this.weekNav.historyLoaded() &&
+      this.weekNav.sortedWeekStarts().length === 0,
+  );
   /** True when no schedule (summary or archived) starts on the current week, e.g. a missed Sunday build. */
   readonly isCurrentWeekMissing = computed(
     () => !this.weekNav.weeksByStart().has(this.weekNav.currentWeekOf()),

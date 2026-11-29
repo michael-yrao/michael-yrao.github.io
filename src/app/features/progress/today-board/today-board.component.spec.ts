@@ -1790,10 +1790,21 @@ describe('endNoteMeaning', () => {
 });
 
 describe('TodayBoardComponent setup CTA', () => {
-  it.each<{ name: string; isOwnRepo: boolean; hasLink: boolean }>([
-    { name: 'own repo with no schedule links to /start', isOwnRepo: true, hasLink: true },
-    { name: "someone else's repo with no schedule has no CTA", isOwnRepo: false, hasLink: false },
-  ])('$name', ({ isOwnRepo, hasLink }) => {
+  it.each<{ name: string; isOwnRepo: boolean; history: Schedule[]; hasLink: boolean }>([
+    { name: 'own repo with no schedule and empty history links to /start', isOwnRepo: true, history: [], hasLink: true },
+    {
+      name: 'own repo with no current schedule but archived weeks has no CTA',
+      isOwnRepo: true,
+      history: [makeSchedule()],
+      hasLink: false,
+    },
+    {
+      name: "someone else's repo with no schedule has no CTA",
+      isOwnRepo: false,
+      history: [],
+      hasLink: false,
+    },
+  ])('$name', ({ isOwnRepo, history, hasLink }) => {
     TestBed.configureTestingModule({
       imports: [TodayBoardComponent],
       providers: [
@@ -1804,6 +1815,7 @@ describe('TodayBoardComponent setup CTA', () => {
     });
     const fixture = TestBed.createComponent(TodayBoardComponent);
     fixture.componentRef.setInput('schedule', null);
+    fixture.componentRef.setInput('history', history);
     fixture.componentRef.setInput('isOwnRepo', isOwnRepo);
     fixture.detectChanges();
     const link = fixture.nativeElement.querySelector('a[href="/start"]');
