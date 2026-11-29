@@ -2,11 +2,12 @@
 import { Signal, computed, signal } from '@angular/core';
 
 import { ProblemProgress } from '../../../core/models/progress.model';
-import { todayLocalISO } from '../../../core/utils/local-date';
 import { attentionProblems } from '../problem-progress';
 import { problemRowKey, toggledKeys } from './progress-derivations';
 
 export interface ProblemExplorerDeps {
+  /** The session date, from the clock. */
+  readonly today: Signal<string>;
   /** The full problems[] — null until the opt-in details fetch has resolved. */
   readonly details: Signal<ProblemProgress[] | null>;
   /** The idempotent opt-in details fetch. */
@@ -23,7 +24,7 @@ export class ProblemExplorer {
   private readonly expandedKeys = signal<ReadonlySet<string>>(new Set());
 
   readonly attentionProblems = computed<ProblemProgress[]>(() =>
-    attentionProblems(this.deps.details() ?? [], todayLocalISO()),
+    attentionProblems(this.deps.details() ?? [], this.deps.today()),
   );
 
   constructor(private readonly deps: ProblemExplorerDeps) {}

@@ -1,4 +1,6 @@
 import { TestBed } from '@angular/core/testing';
+
+import { useFixedClock } from '../../../core/clock/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
 import { of } from 'rxjs';
@@ -121,6 +123,8 @@ function rowFor(root: HTMLElement, number: number): HTMLElement {
 function text(element: Element): string {
   return element.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 }
+
+useFixedClock();
 
 describe('PracticeListComponent', () => {
   it('lists static and contract problems ascending, marking the runnable and visualized ones', () => {

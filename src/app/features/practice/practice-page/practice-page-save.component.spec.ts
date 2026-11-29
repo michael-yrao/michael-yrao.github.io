@@ -1,5 +1,7 @@
 import { Component, Provider, input, output, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+
+import { FIXED_NOW, useFixedClock } from '../../../core/clock/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
@@ -182,6 +184,8 @@ function rateAndSave(fixture: ComponentFixture<PracticePageComponent>): void {
   fixture.detectChanges();
   buttonByText(root, 'Save rep')!.click();
 }
+
+useFixedClock();
 
 describe('PracticePageComponent save to GitHub', () => {
   beforeEach(() => {
@@ -418,6 +422,7 @@ describe('PracticePageComponent save to GitHub', () => {
   ])('pass effect: $name', ({ isReopened }) => {
     const PASS_EFFECT_MS = 2000;
     vi.useFakeTimers();
+    vi.setSystemTime(FIXED_NOW);
     try {
       signIn(OWNER);
       runSpy.mockReturnValue(of(runOf(['pass', 'pass', 'pass'])));

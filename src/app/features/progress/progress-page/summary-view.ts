@@ -2,7 +2,6 @@
 import { Signal, computed } from '@angular/core';
 
 import { OnSchedule, ProblemProgress, ProgressSummary } from '../../../core/models/progress.model';
-import { todayLocalISO } from '../../../core/utils/local-date';
 import { SegmentedBarSegment } from '../segmented-bar/segmented-bar.component';
 import { groupRoadmapLevels } from '../roadmap-coverage/roadmap-levels';
 import {
@@ -46,7 +45,7 @@ export class SummaryView {
   readonly onScheduleView = computed<OnSchedule | null>(() => {
     const details = this.details();
     if (!details) return this.data()?.onSchedule ?? null;
-    return countOnSchedule(details, todayLocalISO());
+    return countOnSchedule(details, this.today());
   });
 
   readonly onSchedulePct = computed(() => onSchedulePct(this.onScheduleView()));
@@ -58,5 +57,6 @@ export class SummaryView {
   constructor(
     private readonly data: Signal<ProgressSummary | null>,
     private readonly details: Signal<ProblemProgress[] | null>,
+    private readonly today: Signal<string>,
   ) {}
 }

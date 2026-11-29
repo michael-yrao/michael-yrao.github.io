@@ -3,9 +3,29 @@ import {
   currentWeekStart,
   daysBetweenISO,
   localISODate,
+  sessionDateISO,
   shortMonthDay,
   weekStartISO,
 } from './local-date';
+
+describe('sessionDateISO', () => {
+  // Local-time constructors; months are 0-based. 2026-03-08 and 2026-11-01 are the US DST days.
+  const cases: { name: string; now: Date; rolloverHour?: number; expected: string }[] = [
+    { name: '04:59 is still the previous day', now: new Date(2026, 9, 25, 4, 59), expected: '2026-10-24' },
+    { name: '05:00 is the same day', now: new Date(2026, 9, 25, 5, 0), expected: '2026-10-25' },
+    { name: 'spring-forward 01:30', now: new Date(2026, 2, 8, 1, 30), expected: '2026-03-07' },
+    { name: 'spring-forward 02:30', now: new Date(2026, 2, 8, 2, 30), expected: '2026-03-07' },
+    { name: 'spring-forward 05:30', now: new Date(2026, 2, 8, 5, 30), expected: '2026-03-08' },
+    { name: 'fall-back 01:30', now: new Date(2026, 10, 1, 1, 30), expected: '2026-10-31' },
+    { name: 'fall-back 02:30', now: new Date(2026, 10, 1, 2, 30), expected: '2026-10-31' },
+    { name: 'fall-back 05:30', now: new Date(2026, 10, 1, 5, 30), expected: '2026-11-01' },
+    { name: 'a rollover hour of 4 at 04:30 is the same day', now: new Date(2026, 9, 25, 4, 30), rolloverHour: 4, expected: '2026-10-25' },
+  ];
+
+  it.each(cases)('$name', ({ now, rolloverHour, expected }) => {
+    expect(sessionDateISO(now, rolloverHour)).toBe(expected);
+  });
+});
 
 describe('localISODate', () => {
   it('formats a Date as YYYY-MM-DD in local time, independent of the time of day', () => {

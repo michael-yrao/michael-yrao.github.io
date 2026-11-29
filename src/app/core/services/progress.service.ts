@@ -26,7 +26,7 @@ import {
   invalidSlugMessage,
 } from './github-file.service';
 import { PendingAttemptsService } from './pending-attempts.service';
-import { sessionDateISO } from '../utils/local-date';
+import { SessionClock } from '../clock/session-clock.service';
 
 // The dashboard renders any repo that follows the cse-coach schema. This is the default
 // when no ?repo= is given; ?repo=owner/name overrides it for any PUBLIC repo. Re-exported
@@ -180,6 +180,7 @@ export class ProgressService {
   constructor(
     private readonly github: GitHubFileService,
     private readonly pendingAttempts: PendingAttemptsService,
+    private readonly clock: SessionClock,
   ) {
     this.pending = pendingAttempts.pending;
     this.provisional = pendingAttempts.provisional;
@@ -317,7 +318,7 @@ export class ProgressService {
 
   /** Looks up today's saved-but-unfolded attempts, then keeps polling the summary while any remain. */
   private trackPending(ref: RepoRef, requestId: number): void {
-    const today = sessionDateISO();
+    const today = this.clock.today();
     void this.pendingAttempts
       .load(ref, today, this.openNumbersFor(today))
       .then((pending) => this.schedulePoll(ref, requestId, pending));

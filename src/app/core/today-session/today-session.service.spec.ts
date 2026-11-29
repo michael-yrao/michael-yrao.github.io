@@ -8,8 +8,10 @@ import { createMemoryStorage } from '../memory-storage.testing';
 import { PendingAttemptsService } from '../services/pending-attempts.service';
 import { PracticeService } from '../services/practice.service';
 import { ProgressService } from '../services/progress.service';
-import { sessionDateISO } from '../utils/local-date';
+import { FIXED_NOW, FIXED_TODAY, useFixedClock } from '../clock/testing';
 import { FINALE_STAGGER_MS, TodaySessionService } from './today-session.service';
+
+useFixedClock();
 
 const REF = { owner: 'me', repo: 'dsa', branch: 'main' };
 const KEY = 'po-today-session:me/dsa';
@@ -36,7 +38,7 @@ function setup(pending: number[] = [], isColdLoad = false, options: SetupOptions
     ? { repoRef: signal(null), data: signal(null), status: signal(status), loadSummary }
     : {
         repoRef: signal(repoRef),
-        data: signal({ schedule: { days: [{ date: sessionDateISO(), items }] } }),
+        data: signal({ schedule: { days: [{ date: FIXED_TODAY, items }] } }),
         status: signal(status),
         loadSummary,
       };
@@ -63,7 +65,10 @@ describe('TodaySessionService', () => {
     const HANDOFF_MS = 1500;
     const FINALE_MS = 600 + FINALE_STAGGER_MS * 3;
 
-    beforeEach(() => vi.useFakeTimers());
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(FIXED_NOW);
+    });
     afterEach(() => vi.useRealTimers());
 
     it.each([
@@ -126,7 +131,7 @@ describe('TodaySessionService', () => {
   });
 
   it('restores the run-through from storage alone on a cold load, with no progress data', () => {
-    localStorage.setItem(KEY, JSON.stringify({ date: sessionDateISO(), order: [1, 2, 3], index: 1, completed: [1] }));
+    localStorage.setItem(KEY, JSON.stringify({ date: FIXED_TODAY, order: [1, 2, 3], index: 1, completed: [1] }));
     const { service } = setup([], true);
 
     expect(service.active()).toBe(true);
@@ -148,7 +153,7 @@ describe('TodaySessionService', () => {
   });
 
   it('counts a folded schedule completion only when the loaded summary is the viewer repo', () => {
-    localStorage.setItem(KEY, JSON.stringify({ date: sessionDateISO(), order: [9001, 70], index: 0, completed: [] }));
+    localStorage.setItem(KEY, JSON.stringify({ date: FIXED_TODAY, order: [9001, 70], index: 0, completed: [] }));
     const own = setup([], false, { doneNumbers: [9001] }).service;
     expect(own.isDone(9001)).toBe(true);
     expect(own.current()).toBe(70);
@@ -162,7 +167,7 @@ describe('TodaySessionService', () => {
     { name: 'no stored session builds one at n', stored: null, n: 2, expected: { index: 1, completed: [] as number[] }, isNavigated: true },
     {
       name: 'a stored session keeps its completed and moves the index',
-      stored: { date: sessionDateISO(), order: [1, 2, 3], index: 0, completed: [1] },
+      stored: { date: FIXED_TODAY, order: [1, 2, 3], index: 0, completed: [1] },
       n: 3,
       expected: { index: 2, completed: [1] },
       isNavigated: true,

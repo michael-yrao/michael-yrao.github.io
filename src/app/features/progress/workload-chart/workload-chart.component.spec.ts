@@ -1,14 +1,13 @@
 import { TestBed } from '@angular/core/testing';
 
+import { useFixedClock } from '../../../core/clock/testing';
 import { WorkloadChartComponent, DAILY_WINDOW_DAYS } from './workload-chart.component';
 import { WorkloadDay } from '../../../core/models/progress.model';
 import { addDaysISO, weekStartISO } from '../../../core/utils/local-date';
 
-// A day far enough in the past that it can never collide with "today" no matter when this
-// spec runs (see local-date's own todayLocalISO-independence caution) — everything built off
-// it stays a fixed distance from the real clock.
+// A day far enough in the past that it can never collide with the fixed clock's "today".
 const BASE_DATE = '2020-01-01';
-// Far enough in the future that no plausible run date ever catches up to it.
+// Far enough in the future that the fixed clock never reaches it.
 const FAR_FUTURE_DATE = '2099-01-05';
 
 function makeDay(overrides: Partial<WorkloadDay> = {}): WorkloadDay {
@@ -33,6 +32,8 @@ function clickWeeklyToggle(fixture: { nativeElement: HTMLElement; detectChanges:
   weekly.click();
   fixture.detectChanges();
 }
+
+useFixedClock();
 
 describe('WorkloadChartComponent', () => {
   it('renders one bar per entry, capped to the last DAILY_WINDOW_DAYS days of entries', () => {

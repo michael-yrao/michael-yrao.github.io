@@ -22,7 +22,7 @@ import { EngineService } from '../../../core/engine/engine.service';
 import { RepoRef, fileUrl } from '../../../core/services/github-file.service';
 import { externalJudgeUrlFor } from '../../../core/data/lc-url';
 import { streakFromNote } from '../../../core/models/comfort';
-import { sessionDateISO, shortMonthDay } from '../../../core/utils/local-date';
+import { shortMonthDay } from '../../../core/utils/local-date';
 import { EngineMenuComponent } from '../engine-menu/engine-menu.component';
 import { ProblemTimelineComponent } from '../problem-timeline/problem-timeline.component';
 import { ComfortMarkComponent } from '../../../shared/components/comfort-mark/comfort-mark.component';
@@ -248,7 +248,7 @@ export class TodayBoardComponent {
 
   /** The run-through control's one icon: play (not started), resume (in progress), check (all done). */
   protected readonly runControl = computed<RunControl | null>(() => {
-    const isTodaySelected = this.effectiveDate() === sessionDateISO();
+    const isTodaySelected = this.effectiveDate() === this.todayISO();
     if (!isTodaySelected || !this.isOwnRepo() || this.todaySession.queue().length === 0) return null;
     if (this.todaySession.active()) return RUN_CONTROLS.resume;
     const isAllDone = this.todaySession.doneCount() === this.todaySession.queue().length;
@@ -452,7 +452,7 @@ export class TodayBoardComponent {
   isTodayRunItem(item: ScheduleItem, date: string): boolean {
     return (
       item.lcNumber !== null &&
-      date === sessionDateISO() &&
+      date === this.todayISO() &&
       this.isOwnRepo() &&
       this.todaySession.contains(item.lcNumber)
     );
@@ -469,7 +469,7 @@ export class TodayBoardComponent {
     return (
       !item.done &&
       item.lcNumber !== null &&
-      date === sessionDateISO() &&
+      date === this.todayISO() &&
       this.pending().has(item.lcNumber)
     );
   }
@@ -485,7 +485,7 @@ export class TodayBoardComponent {
 
   /** The reason today's save for an open row was refused; null when it was not. */
   refusalFor(item: ScheduleItem, date: string): string | null {
-    if (item.done || item.lcNumber === null || date !== sessionDateISO()) return null;
+    if (item.done || item.lcNumber === null || date !== this.todayISO()) return null;
     return this.refused().get(item.lcNumber) ?? null;
   }
 

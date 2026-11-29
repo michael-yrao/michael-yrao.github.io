@@ -1,4 +1,6 @@
 import { TestBed } from '@angular/core/testing';
+
+import { useFixedClock } from '../clock/testing';
 import { HttpClient } from '@angular/common/http';
 import { of, throwError } from 'rxjs';
 
@@ -23,6 +25,8 @@ function makeHttp() {
   };
   return http;
 }
+
+useFixedClock();
 
 describe('ProgressService', () => {
   let service: ProgressService;

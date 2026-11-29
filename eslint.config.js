@@ -49,6 +49,40 @@ module.exports = tseslint.config(
     },
   },
   {
+    // One live "today": the progress, practice and today-session paths, specs included, read
+    // SessionClock (specs: the fixed clock in core/clock/testing.ts), never the wall clock.
+    // Allow-list: the clock folder (the clock, its spec and its testing helper, which use fake
+    // timers), local-date.spec.ts (it is outside this scope), and one eslint-disable in
+    // practice-page.component.ts for the save timestamp (not a date).
+    files: [
+      "src/app/features/progress/**/*.ts",
+      "src/app/features/practice/**/*.ts",
+      "src/app/core/today-session/**/*.ts",
+      "src/app/core/services/progress.service.ts",
+      "src/app/core/services/progress.service.spec.ts",
+      "src/app/core/services/pending-attempts.service.ts",
+      "src/app/core/services/pending-attempts.service.spec.ts",
+    ],
+    ignores: ["src/app/core/clock/**", "src/app/core/utils/local-date.spec.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "CallExpression[callee.name='todayLocalISO']",
+          message: "Read today from SessionClock.today(), not todayLocalISO().",
+        },
+        {
+          selector: "CallExpression[callee.name='sessionDateISO'][arguments.length=0]",
+          message: "Read today from SessionClock.today(), not an argument-less sessionDateISO().",
+        },
+        {
+          selector: "NewExpression[callee.name='Date'][arguments.length=0]",
+          message: "Read today from SessionClock.today(), not a bare new Date().",
+        },
+      ],
+    },
+  },
+  {
     files: ["**/*.spec.ts"],
     rules: {
       // Spec-only burn-down: 12 no-explicit-any + 7 array-type hits as of 2026-10-06.

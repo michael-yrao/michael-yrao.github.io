@@ -1,5 +1,4 @@
 import type { Comfort } from '../models/progress.model';
-import { sessionDateISO } from '../utils/local-date';
 
 const ATTEMPTS_DIR = 'dsa/attempts';
 const HEADER_PREFIX = '# po-attempt: ';
@@ -48,11 +47,12 @@ export const RATING_OPTIONS: readonly {
 
 const RATINGS: readonly AttemptRating[] = RATING_OPTIONS.map((option) => option.rating);
 
-/** `261`, `Graph Valid Tree`, 2026-10-18 local (05:00 or later) →
- *  `dsa/attempts/20261018/261_graph_valid_tree.py`; before 05:00 the previous day's folder. */
-export function attemptPath(date: Date, number: number, title: string): string {
+/** `261`, `Graph Valid Tree`, session date `2026-10-18` →
+ *  `dsa/attempts/20261018/261_graph_valid_tree.py`. The session date comes from `SessionClock`,
+ *  so a save and the pending lookup name the same folder. */
+export function attemptPath(sessionDate: string, number: number, title: string): string {
   const name = title.toLowerCase().replace(NON_NAME_RUN, '_').replace(EDGE_UNDERSCORES, '');
-  return `${attemptDayDir(sessionDateISO(date))}/${number}_${name}.py`;
+  return `${attemptDayDir(sessionDate)}/${number}_${name}.py`;
 }
 
 /** The header line, a newline, then the editor code verbatim. */

@@ -10,7 +10,7 @@
         class="streak-cal__cell"
         [class.streak-cal__cell--filled]="cell.studied"
         [class.streak-cal__cell--frozen]="cell.frozen"
-        [class.streak-cal__cell--today]="cell.date === today"
+        [class.streak-cal__cell--today]="cell.date === today()"
         [attr.title]="cell.date + (cell.studied ? ' · studied' : cell.frozen ? ' · freeze used' : '')"
       ></span>
     }

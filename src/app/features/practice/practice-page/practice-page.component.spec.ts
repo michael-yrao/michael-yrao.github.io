@@ -1,5 +1,7 @@
 import { Component, input, output, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+
+import { FIXED_NOW, useFixedClock } from '../../../core/clock/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { BehaviorSubject, of } from 'rxjs';
 import { EditorView } from '@codemirror/view';
@@ -137,6 +139,8 @@ function click(root: HTMLElement, label: string): void {
   );
   button!.click();
 }
+
+useFixedClock();
 
 describe('PracticePageComponent', () => {
   beforeEach(() => {
@@ -440,6 +444,7 @@ describe('PracticePageComponent', () => {
 
   it('typing on one problem then moving to another before the debounce saves the typed tabs under the first', () => {
     vi.useFakeTimers();
+    vi.setSystemTime(FIXED_NOW);
     try {
       const fixture = setUp('90', [PROBLEM, PROBLEM_B]);
       const keyB = TABS_KEY.replace(':90', ':91');

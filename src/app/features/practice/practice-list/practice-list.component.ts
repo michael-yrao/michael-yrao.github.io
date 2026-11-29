@@ -12,7 +12,7 @@ import { ProblemProgress } from '../../../core/models/progress.model';
 import { PRACTICE_SECTIONS } from '../../../core/data/practice-sections';
 import { PracticeService } from '../../../core/services/practice.service';
 import { ProgressService } from '../../../core/services/progress.service';
-import { todayLocalISO } from '../../../core/utils/local-date';
+import { SessionClock } from '../../../core/clock/session-clock.service';
 import {
   BreadcrumbEntry,
   PageHeaderComponent,
@@ -136,7 +136,7 @@ export class PracticeListComponent {
   /** Numbers of the rows whose timeline is open; replaced (never mutated) on each toggle. */
   readonly expanded = signal<ReadonlySet<number>>(new Set());
   private readonly isMineOnly = computed(() => this.queryParams().get(MINE_PARAM) === MINE_ON);
-  private readonly today = todayLocalISO();
+  private readonly today = inject(SessionClock).today;
   readonly isRunnableOnly = signal(false);
   readonly isVisualizedOnly = signal(false);
   /** Off on every visit: not persisted. */
@@ -193,7 +193,7 @@ export class PracticeListComponent {
 
   /** The due label for a row that is due or overdue; null for one with a review still ahead. */
   dueText(p: ProblemProgress): string | null {
-    return isDueOrOverdue(p, this.today) ? dueLabel(p, this.today) : null;
+    return isDueOrOverdue(p, this.today()) ? dueLabel(p, this.today()) : null;
   }
 
   isExpanded(number: number): boolean {

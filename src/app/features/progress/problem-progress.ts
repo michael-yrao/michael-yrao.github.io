@@ -39,9 +39,11 @@ export function attentionProblems(problems: readonly ProblemProgress[], today: s
     .sort((a, b) => (a.nextReview ?? '').localeCompare(b.nextReview ?? '') || a.lcNumber - b.lcNumber);
 }
 
-/** The attention row's due label: "due today", or "Nd overdue" for a past nextReview. */
-export function dueLabel(p: ProblemProgress, today: string): string {
-  const nextReview = p.nextReview ?? today;
+/** The attention row's due label: "due today", or "Nd overdue" for a past nextReview; null for a
+ *  problem with no `nextReview` (never reviewed), which is not due. */
+export function dueLabel(p: ProblemProgress, today: string): string | null {
+  const nextReview = p.nextReview;
+  if (!nextReview) return null;
   if (nextReview === today) return 'due today';
   return `${daysBetweenISO(nextReview, today)}d overdue`;
 }

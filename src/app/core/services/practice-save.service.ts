@@ -3,6 +3,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
 import { AuthService } from '../auth/auth.service';
+import { SessionClock } from '../clock/session-clock.service';
 import { WORKER_API_URL } from '../data/site-links';
 import { AttemptMeta, attemptPath, buildAttemptFile } from '../practice/practice-attempt';
 import { RepoRef } from './github-file.service';
@@ -32,6 +33,7 @@ export interface PracticeSaveTarget {
 export class PracticeSaveService {
   private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthService);
+  private readonly clock = inject(SessionClock);
 
   private readonly statuses = signal<Readonly<Record<number, PracticeSaveStatus>>>({});
   /** Attempt paths a complete or provisional save is known to hold: saved this session, or read back. */
@@ -65,7 +67,7 @@ export class PracticeSaveService {
       this.setStatus(target.number, { state: 'failed', isComplete: false });
       return;
     }
-    const path = attemptPath(now, target.number, target.title);
+    const path = attemptPath(this.clock.today(), target.number, target.title);
     try {
       await firstValueFrom(
         this.http.post(`${WORKER_API_URL}${ROUTE_PREFIX}save`, saveBody(ref, path, buildAttemptFile(meta, now, code)), {

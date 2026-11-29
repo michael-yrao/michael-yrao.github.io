@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 
 import { WorkloadDay } from '../../../core/models/progress.model';
-import { shortMonthDay, todayLocalISO, weekStartISO } from '../../../core/utils/local-date';
+import { SessionClock } from '../../../core/clock/session-clock.service';
+import { shortMonthDay, weekStartISO } from '../../../core/utils/local-date';
 import { WorkloadBand, workloadBand } from '../../../core/utils/workload-band';
 import { ChartView, ProgressViewStateService } from '../progress-view-state.service';
 
@@ -79,6 +80,7 @@ export class WorkloadChartComponent {
   // Held on ProgressViewStateService (not a signal of this component's own) so the toggle
   // survives the Activity tab's `@if`-gated destroy/recreate on a tab switch.
   private readonly viewState = inject(ProgressViewStateService);
+  private readonly clock = inject(SessionClock);
   readonly view = this.viewState.workloadView;
 
   setView(next: ChartView): void {
@@ -110,7 +112,7 @@ export class WorkloadChartComponent {
   );
 
   private readonly dailyBars = computed<BarDatum[]>(() => {
-    const today = todayLocalISO();
+    const today = this.clock.today();
     const ceiling = this.ceiling();
     const floor = this.floor();
     return this.workload()

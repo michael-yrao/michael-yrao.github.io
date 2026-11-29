@@ -17,7 +17,8 @@ import { TechniqueListComponent } from '../technique-list/technique-list.compone
 import { RoadmapCoverageComponent } from '../roadmap-coverage/roadmap-coverage.component';
 import { DEMO_REPO, RepoRef } from '../../../core/services/github-file.service';
 import { ProgressSummary, ProblemProgress, Comfort, RetiredProblem, Schedule } from '../../../core/models/progress.model';
-import { addDaysISO, currentWeekStart, todayLocalISO } from '../../../core/utils/local-date';
+import { FIXED_TODAY, useFixedClock } from '../../../core/clock/testing';
+import { addDaysISO, currentWeekStart, weekdayShort } from '../../../core/utils/local-date';
 import { SOLUTION_LINK_MODE_STORAGE_KEY } from '../solution-link-mode';
 
 // A minimal, valid summary — enough for the 'ready' branch of every tab, including the two
@@ -116,12 +117,12 @@ function makeSummary(): ProgressSummary {
     // own `weekOf` against the viewer's actual "today" (see TodayBoardComponent's
     // weeksByStart/displayedSchedule) rather than always rendering whatever it's handed, so a
     // stale hardcoded `weekOf` here would silently miss that lookup and fall back to a
-    // synthetic empty week instead of this fixture's own day (dated `todayLocalISO()` below).
+    // synthetic empty week instead of this fixture's own day (dated `FIXED_TODAY` below).
     schedule: {
-      weekOf: currentWeekStart(todayLocalISO()),
+      weekOf: currentWeekStart(FIXED_TODAY),
       days: [
         {
-          date: todayLocalISO(),
+          date: FIXED_TODAY,
           weekday: 'Today',
           label: 'Test day',
           units: 5,
@@ -173,7 +174,7 @@ function makeSummary(): ProgressSummary {
 // parseRepo is a pure method (it never touches the HttpClient the service is constructed
 // with), so a real instance built with a throwaway HttpClient is safe to call just for that
 // method — the stub below delegates to it instead of reimplementing its parsing rule.
-const realProgressService = new ProgressService({} as never, {} as never);
+const realProgressService = new ProgressService({} as never, {} as never, {} as never);
 
 function makeProgressServiceStub() {
   return {
@@ -253,6 +254,8 @@ function openAttentionRows(fixture: { nativeElement: HTMLElement; detectChanges:
   drill.click();
   fixture.detectChanges();
 }
+
+useFixedClock();
 
 describe('ProgressPageComponent', () => {
   let progress: ReturnType<typeof makeProgressServiceStub>;
@@ -984,13 +987,13 @@ describe('ProgressPageComponent', () => {
     const overdue: ProblemProgress = {
       ...problemWithFile(undefined),
       lcNumber: 39,
-      nextReview: addDaysISO(todayLocalISO(), -1),
+      nextReview: addDaysISO(FIXED_TODAY, -1),
     };
     const notYetDue: ProblemProgress = {
       ...problemWithFile(undefined),
       lcNumber: 40,
       title: 'Combination Sum II',
-      nextReview: addDaysISO(todayLocalISO(), 1),
+      nextReview: addDaysISO(FIXED_TODAY, 1),
     };
     progress.details.set([overdue, notYetDue]);
     progress.detailsStatus.set('ready');
@@ -1026,6 +1029,50 @@ describe('ProgressPageComponent', () => {
     clickTab(fixture, 'activity');
 
     expect(fixture.nativeElement.querySelector('.gauge__drill')).toBeFalsy();
+  });
+
+  // Bug fix: the calendar read a bare date and the gauge a midnight-based one,
+  // while the board read the session date, so 00:00-05:00 split one page across two days.
+  describe('every "today" on the page names the session date', () => {
+    afterEach(() => vi.useRealTimers());
+
+    const cases: { name: string; now: Date; session: string }[] = [
+      { name: '02:00 is still the previous day', now: new Date(2026, 9, 26, 2, 0), session: '2026-10-25' },
+      { name: '06:00 is the new day', now: new Date(2026, 9, 26, 6, 0), session: '2026-10-26' },
+    ];
+
+    it.each(cases)('$name', ({ now, session }) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(now);
+      const day = (date: string) => ({ date, weekday: weekdayShort(date), label: 'Day', units: 1, items: [] });
+      progress.data.set({
+        ...makeSummary(),
+        schedule: {
+          weekOf: currentWeekStart(session),
+          days: [day(addDaysISO(session, -1)), day(session), day(addDaysISO(session, 1))],
+        },
+      });
+      progress.details.set([
+        { ...problemWithFile(undefined), lcNumber: 39, nextReview: session },
+        { ...problemWithFile(undefined), lcNumber: 40, title: 'Combination Sum II', nextReview: addDaysISO(session, 1) },
+      ]);
+      progress.detailsStatus.set('ready');
+      const fixture = TestBed.createComponent(ProgressPageComponent);
+      fixture.detectChanges();
+
+      const todayButton = fixture.nativeElement.querySelector('.today-board__day-btn--today');
+      expect(todayButton.textContent.trim()).toBe(`${weekdayShort(session)} ${session.slice(8, 10)}`);
+
+      openAttentionRows(fixture);
+      const calendarToday = fixture.nativeElement.querySelector('.streak-cal__cell--today');
+      expect(calendarToday.getAttribute('title')).toContain(session);
+      expect(fixture.nativeElement.querySelector('.gauge .card__sub').textContent).toContain(
+        '0 overdue · 1 due today · 2 active',
+      );
+      const rows = fixture.nativeElement.querySelectorAll('.gauge__attention .problem');
+      expect(rows.length).toBe(1);
+      expect(rows[0].textContent).toContain('due today');
+    });
   });
 
   it('clicking a difficulty count opens the Practice list on the viewer\'s rows of that difficulty', () => {

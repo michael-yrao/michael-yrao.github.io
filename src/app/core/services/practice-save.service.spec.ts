@@ -4,6 +4,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { vi } from 'vitest';
 
 import { AuthService } from '../auth/auth.service';
+import { SessionClock } from '../clock/session-clock.service';
 import { WORKER_API_URL } from '../data/site-links';
 import { createMemoryStorage } from '../memory-storage.testing';
 import { AttemptMeta } from '../practice/practice-attempt';
@@ -46,6 +47,7 @@ describe('PracticeSaveService', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: AuthService, useValue: { getToken: () => Promise.resolve(TOKEN) } },
+        { provide: SessionClock, useValue: { today: () => '2026-10-18' } },
       ],
     });
     const service = TestBed.inject(PracticeSaveService);

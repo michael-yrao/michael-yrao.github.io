@@ -6,7 +6,10 @@ import { BuildResult, ENGINE_DELAY, EngineService } from '../../../core/engine/e
 import { EngineStatus, NO_ENGINE_RUN } from '../../../core/engine/engine-status';
 import { EngineUpdate } from '../../../core/engine/engine-update';
 import { ProgressService } from '../../../core/services/progress.service';
+import { useFixedClock } from '../../../core/clock/testing';
 import { ENGINE_POLL_MAX, EngineMenuComponent } from './engine-menu.component';
+
+useFixedClock();
 
 const REF = { owner: 'ada', repo: 'cse-progress', branch: 'main' };
 const OLD_RUN: EngineStatus = { state: 'ok', runId: 1, htmlUrl: null };
@@ -192,8 +195,6 @@ const rowTexts = (el: HTMLElement) =>
   );
 
 describe('EngineMenuComponent', () => {
-  beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
-  afterEach(() => vi.useRealTimers());
 
   it.each<{ name: string; status: EngineStatus; dot: string | null }>([
     { name: 'no run draws nothing', status: NO_ENGINE_RUN, dot: null },

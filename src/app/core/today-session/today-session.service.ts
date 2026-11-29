@@ -3,7 +3,7 @@ import { Router } from '@angular/router';
 
 import { AuthService } from '../auth/auth.service';
 import { PracticeNumbers } from '../practice/practice-numbers';
-import { sessionDateISO } from '../utils/local-date';
+import { SessionClock } from '../clock/session-clock.service';
 import { PendingAttemptsService } from '../services/pending-attempts.service';
 import { PracticeService } from '../services/practice.service';
 import { ProgressService } from '../services/progress.service';
@@ -33,6 +33,7 @@ function withCompleted(session: TodaySession, n: number): TodaySession {
  */
 @Injectable({ providedIn: 'root' })
 export class TodaySessionService {
+  private readonly clock = inject(SessionClock);
   private readonly progress = inject(ProgressService);
   private readonly auth = inject(AuthService);
   private readonly pendingAttempts = inject(PendingAttemptsService);
@@ -62,7 +63,7 @@ export class TodaySessionService {
     const slug = this.auth.resolveRepo(null);
     const ref = this.progress.repoRef();
     if (!slug || !ref || `${ref.owner}/${ref.repo}` !== slug) return undefined;
-    return this.progress.data()?.schedule?.days.find((day) => day.date === sessionDateISO());
+    return this.progress.data()?.schedule?.days.find((day) => day.date === this.clock.today());
   });
 
   constructor() {
@@ -117,7 +118,7 @@ export class TodaySessionService {
     const order = buildQueue(this.todayDay(), this.practiceNumbers());
     const index = order.findIndex((n) => !this.isDone(n));
     if (index === -1) return;
-    this.writeSession({ date: sessionDateISO(), order, index, completed: order.filter((n) => this.isDone(n)) });
+    this.writeSession({ date: this.clock.today(), order, index, completed: order.filter((n) => this.isDone(n)) });
     this.goToPractice(order[index]);
   }
 
@@ -129,7 +130,7 @@ export class TodaySessionService {
     const index = order.indexOf(n);
     if (index === -1) return;
     const completed = stored ? stored.completed : order.filter((m) => this.isDone(m));
-    this.writeSession({ date: stored?.date ?? sessionDateISO(), order, index, completed });
+    this.writeSession({ date: stored?.date ?? this.clock.today(), order, index, completed });
     this.goToPractice(n);
   }
 
@@ -207,7 +208,7 @@ export class TodaySessionService {
       console.error('today-session: could not read storage', error);
       return null;
     }
-    const session = readSession(raw, sessionDateISO());
+    const session = readSession(raw, this.clock.today());
     if (session === null && raw !== null) this.removeStored(key);
     return session;
   }

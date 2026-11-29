@@ -17,7 +17,8 @@ import { EngineStatus, NO_ENGINE_RUN } from '../../../core/engine/engine-status'
 import { EngineUpdate, EngineVersions, isNewerVersion } from '../../../core/engine/engine-update';
 import { RepoRef } from '../../../core/services/github-file.service';
 import { ProgressService } from '../../../core/services/progress.service';
-import { shortMonthDay, todayLocalISO } from '../../../core/utils/local-date';
+import { SessionClock } from '../../../core/clock/session-clock.service';
+import { shortMonthDay } from '../../../core/utils/local-date';
 import { MenuComponent, MenuDotState } from '../../../shared/components/menu/menu.component';
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
 
@@ -88,6 +89,7 @@ export class EngineMenuComponent {
   /** The Monday of the untouched draft week that may be rebuilt; null hides the Rebuild item. */
   readonly rebuildWeekOf = input<string | null>(null);
 
+  private readonly clock = inject(SessionClock);
   private readonly engine = inject(EngineService);
   private readonly progress = inject(ProgressService);
   private readonly delay = inject(ENGINE_DELAY);
@@ -120,7 +122,7 @@ export class EngineMenuComponent {
   });
   protected readonly buildMeta = computed(() => {
     if (this.isWeekMissing()) return MISSING_WEEK_META;
-    return isBuildDay(todayLocalISO()) ? BUILD_DAY_META : OFF_BUILD_DAY_META;
+    return isBuildDay(this.clock.today()) ? BUILD_DAY_META : OFF_BUILD_DAY_META;
   });
   protected readonly buildLabel = computed(() => (this.isWeekMissing() ? MISSING_WEEK_BUILD_LABEL : BUILD_LABEL));
   protected readonly rebuildMeta = computed(() => shortMonthDay(this.rebuildWeekOf() ?? ''));

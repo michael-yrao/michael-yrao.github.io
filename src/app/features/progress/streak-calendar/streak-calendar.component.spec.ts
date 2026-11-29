@@ -1,10 +1,13 @@
 import { TestBed } from '@angular/core/testing';
 
 import { StreakCalendarComponent } from './streak-calendar.component';
-import { addDaysISO, todayLocalISO } from '../../../core/utils/local-date';
+import { FIXED_TODAY, useFixedClock } from '../../../core/clock/testing';
+import { addDaysISO } from '../../../core/utils/local-date';
+
+useFixedClock();
 
 describe('StreakCalendarComponent cell classes', () => {
-  const today = todayLocalISO();
+  const today = FIXED_TODAY;
   const studiedDay = addDaysISO(today, -3);
   const frozenDay = addDaysISO(today, -2);
   const emptyDay = addDaysISO(today, -1);

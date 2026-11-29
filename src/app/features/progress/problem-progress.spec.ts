@@ -33,7 +33,8 @@ describe('isDueOrOverdue', () => {
 });
 
 describe('dueLabel', () => {
-  const cases: [string, string, string][] = [
+  const cases: [string, string | undefined, string | null][] = [
+    ['no nextReview has no label', undefined, null],
     ['today', TODAY, 'due today'],
     ['3 days past', '2026-10-18', '3d overdue'],
   ];

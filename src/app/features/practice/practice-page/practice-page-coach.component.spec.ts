@@ -1,5 +1,7 @@
 import { Component, input, output, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+
+import { useFixedClock } from '../../../core/clock/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
@@ -82,6 +84,8 @@ function render(coach: { publish: ReturnType<typeof vi.fn>; clear: ReturnType<ty
   fixture.detectChanges();
   return fixture;
 }
+
+useFixedClock();
 
 describe('PracticePageComponent coach context', () => {
   beforeEach(() => {

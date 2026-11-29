@@ -22,7 +22,7 @@ import { ProvisionalRepService } from '../../../core/services/provisional-rep.se
 import { ComfortKey, comfortName } from '../../../core/models/comfort';
 import { ProblemProgress, ScheduleItem, Streak, Technique } from '../../../core/models/progress.model';
 import { liveStreak } from '../live-streak';
-import { sessionDateISO, todayLocalISO } from '../../../core/utils/local-date';
+import { SessionClock } from '../../../core/clock/session-clock.service';
 import { DEMO_REPO_SLUG } from '../../../core/data/site-links';
 import { walkthroughRouteFor } from '../solution-link-mode';
 import { externalJudgeUrlFor } from '../../../core/data/lc-url';
@@ -77,13 +77,14 @@ import { SummaryView } from './summary-view';
   ],
 })
 export class ProgressPageComponent {
+  private readonly clock = inject(SessionClock);
   readonly status = this.progress.status;
   readonly error = this.progress.error;
   readonly data = this.progress.data;
   /** The summary's streak re-spent against the viewer's own today — null until data loads. */
   readonly liveStreakData = computed<Streak | null>(() => {
     const streak = this.data()?.streak;
-    return streak ? liveStreak(streak, sessionDateISO(), this.progress.hasSavedToday()) : null;
+    return streak ? liveStreak(streak, this.clock.today(),this.progress.hasSavedToday()) : null;
   });
   /** One flag per freeze slot, true when the freeze is still banked — the hero's fill mark. */
   readonly freezeSlots = computed<boolean[]>(() => {
@@ -131,6 +132,7 @@ export class ProgressPageComponent {
   // Activity-tab drill state (expanded rows, the gauge's inline "Needs attention" list) lives
   // in ProblemExplorer; the aliases keep the template's member names.
   private readonly explorer = new ProblemExplorer({
+    today: this.clock.today,
     details: this.details,
     loadDetails: () => this.progress.loadDetails(),
   });
@@ -139,7 +141,7 @@ export class ProgressPageComponent {
 
   // Summary-derived bars, labels and the on-schedule gauge live in SummaryView; the aliases
   // keep the template's member names.
-  private readonly summaryView = new SummaryView(this.data, this.details);
+  private readonly summaryView = new SummaryView(this.data, this.details, this.clock.today);
   readonly pipelineSegments = this.summaryView.pipelineSegments;
   readonly difficultySegments = this.summaryView.difficultySegments;
   readonly refreshTitle = this.summaryView.refreshTitle;
@@ -366,11 +368,11 @@ export class ProgressPageComponent {
   }
 
   isDueToday(p: ProblemProgress): boolean {
-    return isDueToday(p, todayLocalISO());
+    return isDueToday(p, this.clock.today());
   }
 
-  dueLabel(p: ProblemProgress): string {
-    return dueLabel(p, todayLocalISO());
+  dueLabel(p: ProblemProgress): string | null {
+    return dueLabel(p, this.clock.today());
   }
 
   /** Pipeline segment click: drills into the Practice list's own rows for that tier. 🏆 Retired

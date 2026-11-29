@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 
-import { todayLocalISO } from '../../../core/utils/local-date';
+import { SessionClock } from '../../../core/clock/session-clock.service';
+import { addDaysISO } from '../../../core/utils/local-date';
 
 interface DayCell {
   date: string;
@@ -35,6 +36,7 @@ const MONTH_ABBREV = [
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class StreakCalendarComponent {
+  readonly today = inject(SessionClock).today;
   readonly studyDays = input.required<string[]>();
   readonly frozenDays = input<string[]>([]);
   readonly current = input(0);
@@ -45,16 +47,10 @@ export class StreakCalendarComponent {
   readonly cells = computed<DayCell[]>(() => {
     const studied = new Set(this.studyDays());
     const frozen = new Set(this.frozenDays());
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = this.today();
     const out: DayCell[] = [];
     for (let i = CELL_COUNT - 1; i >= 0; i--) {
-      const d = new Date(today);
-      d.setDate(d.getDate() - i);
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      const iso = `${y}-${m}-${day}`;
+      const iso = addDaysISO(today, -i);
       out.push({ date: iso, studied: studied.has(iso), frozen: frozen.has(iso) });
     }
     return out;
@@ -83,5 +79,4 @@ export class StreakCalendarComponent {
 
   readonly since = computed(() => this.cells()[0]?.date ?? '');
 
-  readonly today = todayLocalISO();
 }

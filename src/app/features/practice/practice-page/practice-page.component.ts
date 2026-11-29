@@ -12,7 +12,8 @@ import {
 import { Subscription } from 'rxjs';
 
 import { AuthService } from '../../../core/auth/auth.service';
-import { CoachContextService, CoachPracticeSnapshot } from '../../../core/coach/coach-context.service';
+import { SessionClock } from '../../../core/clock/session-clock.service';
+import { CoachContextService,CoachPracticeSnapshot } from '../../../core/coach/coach-context.service';
 import { isCoachOwner } from '../../../core/data/site-links';
 import {
   AttemptMeta,
@@ -126,6 +127,7 @@ export class PracticePageComponent {
   private readonly destroyRef = inject(DestroyRef);
   private readonly auth = inject(AuthService);
   private readonly saver = inject(PracticeSaveService);
+  private readonly clock = inject(SessionClock);
   private readonly todaySession = inject(TodaySessionService);
   private readonly provisional = inject(ProvisionalRepService);
   private readonly coachContext = inject(CoachContextService);
@@ -294,7 +296,7 @@ export class PracticePageComponent {
   /** A complete or provisional save of this problem for today's path is known; Save to GitHub hides. */
   readonly isDayLanded = computed(() => {
     const problem = this.problem();
-    return problem !== null && this.saver.hasLanded(attemptPath(new Date(), problem.number, problem.title));
+    return problem !== null && this.saver.hasLanded(attemptPath(this.clock.today(), problem.number, problem.title));
   });
 
   /** The finished run the coach sees: the tally plus each case's raw verdict; null until a run has finished. */
@@ -652,11 +654,12 @@ export class PracticePageComponent {
     const problem = this.problem();
     const tally = this.latestTally();
     if (this.pass()?.run === run || !ref || !problem || tally === null) return;
-    const now = new Date();
-    const path = attemptPath(now, problem.number, problem.title);
+    const path = attemptPath(this.clock.today(), problem.number, problem.title);
+    // eslint-disable-next-line no-restricted-syntax -- a wall-clock save timestamp, not "today"
+    const savedAt = new Date();
     const tests = `${tally.total}/${tally.total}`;
-    const content = buildAttemptFile({ complete: true, rating: null, tests, complexity: null }, now, this.text());
-    if (!this.saver.hasLanded(path)) addRecord({ ref, path, content, date: now.toISOString() });
+    const content = buildAttemptFile({ complete: true, rating: null, tests, complexity: null }, savedAt, this.text());
+    if (!this.saver.hasLanded(path)) addRecord({ ref, path, content, date: savedAt.toISOString() });
     this.pass.set({ run, ref, path, content });
   }
 
@@ -708,7 +711,7 @@ export class PracticePageComponent {
     const remote = file === null ? null : parseAttemptFile(file.content);
     if (file === null || remote === null || this.problem()?.number !== number) return;
     const problem = this.problem();
-    if (remote.complete && problem && file.path === attemptPath(new Date(), number, problem.title)) {
+    if (remote.complete && problem && file.path === attemptPath(this.clock.today(), number, problem.title)) {
       this.saver.markLanded(file.path);
     }
     if (this.edited()?.number === number) return;

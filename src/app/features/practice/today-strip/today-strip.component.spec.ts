@@ -1,5 +1,7 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+
+import { useFixedClock } from '../../../core/clock/testing';
 import { provideRouter } from '@angular/router';
 
 import { PracticeService } from '../../../core/services/practice.service';
@@ -41,6 +43,8 @@ function render(
   fixture.detectChanges();
   return fixture.nativeElement;
 }
+
+useFixedClock();
 
 describe('TodayStripComponent', () => {
   it.each([

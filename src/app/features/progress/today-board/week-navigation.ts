@@ -1,9 +1,10 @@
 // Owns which week the today board shows: the weeks on hand, ◀/▶ stepping, and the lazy archived-history request.
-import { Signal, WritableSignal, computed, effect, untracked } from '@angular/core';
+import { Signal, WritableSignal, computed, effect, inject, untracked } from '@angular/core';
 
+import { SessionClock } from '../../../core/clock/session-clock.service';
 import { Schedule } from '../../../core/models/progress.model';
 import { LoadStatus } from '../../../core/services/progress.service';
-import { addDaysISO, currentWeekStart, sessionDateISO } from '../../../core/utils/local-date';
+import { addDaysISO } from '../../../core/utils/local-date';
 import { emptyWeek } from './board-rows';
 
 const DAYS_PER_WEEK = 7;
@@ -25,8 +26,9 @@ export interface WeekNavigationDeps {
 
 /** Must be constructed in an injection context (it registers the stale-summary gap effect). */
 export class WeekNavigation {
-  readonly todayISO = computed(() => sessionDateISO());
-  readonly currentWeekOf = computed(() => currentWeekStart(this.todayISO()));
+  private readonly clock = inject(SessionClock);
+  readonly todayISO = this.clock.today;
+  readonly currentWeekOf = this.clock.weekOf;
 
   /** Every week the board currently has data for, keyed by its own `weekOf` — the live
    *  summary plus whatever archived weeks history has delivered. The summary wins on a

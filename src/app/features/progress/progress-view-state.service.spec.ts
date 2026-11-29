@@ -1,10 +1,12 @@
 import { TestBed } from '@angular/core/testing';
+
+import { FIXED_TODAY, useFixedClock } from '../../core/clock/testing';
 import { provideRouter } from '@angular/router';
 
 import { TodayBoardComponent } from './today-board/today-board.component';
 import { WorkloadChartComponent } from './workload-chart/workload-chart.component';
 import { Schedule, WorkloadDay } from '../../core/models/progress.model';
-import { addDaysISO, currentWeekStart, todayLocalISO } from '../../core/utils/local-date';
+import { addDaysISO, currentWeekStart } from '../../core/utils/local-date';
 
 const DAYS_PER_WEEK = 7;
 
@@ -34,7 +36,7 @@ const cases: ReadonlyArray<[string, () => void]> = [
     'today-board: week/day/expanded picks all carry over',
     () => {
       TestBed.configureTestingModule({ imports: [TodayBoardComponent], providers: [provideRouter([])] });
-      const currentWeekOf = currentWeekStart(todayLocalISO());
+      const currentWeekOf = currentWeekStart(FIXED_TODAY);
       const targetWeekOf = addDaysISO(currentWeekOf, -DAYS_PER_WEEK);
       const pickedDate = addDaysISO(targetWeekOf, 2);
 
@@ -78,6 +80,8 @@ const cases: ReadonlyArray<[string, () => void]> = [
     },
   ],
 ];
+
+useFixedClock();
 
 describe('ProgressViewStateService', () => {
   it('survives a widget being destroyed and recreated (a tab switch\'s @if-gated destroy/recreate)', () => {
