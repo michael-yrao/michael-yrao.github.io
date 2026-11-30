@@ -159,8 +159,14 @@ const SIGNED_OUT_AUTH = { isSignedIn: () => false, getToken: () => Promise.resol
 
 function makeSignedOutService(http: unknown): GitHubFileService {
   TestBed.resetTestingModule();
-  TestBed.configureTestingModule({ providers: [{ provide: AuthService, useValue: SIGNED_OUT_AUTH }] });
-  return TestBed.runInInjectionContext(() => new GitHubFileService(http as HttpClient));
+  TestBed.configureTestingModule({
+    providers: [
+      GitHubFileService,
+      { provide: HttpClient, useValue: http },
+      { provide: AuthService, useValue: SIGNED_OUT_AUTH },
+    ],
+  });
+  return TestBed.inject(GitHubFileService);
 }
 
 describe('GitHubFileService', () => {
@@ -256,39 +262,6 @@ describe('GitHubFileService', () => {
 
     expect(calls[0].auth).toBe(authHeader);
     expect(calls.some((call) => call.url.includes('raw.githubusercontent.com'))).toBe(hasRawRetry);
-  });
-
-  // A signed-in request the API rejects (401/403) retries once anonymously; other errors surface.
-  it.each([
-    { name: '401 retries anonymously, then the 403 falls back to raw', status: 401, anonApi: 403, retries: true, rawFallback: true },
-    { name: '404 surfaces with no anonymous retry', status: 404, anonApi: 403, retries: false, rawFallback: false },
-  ])('signed in, $name', async ({ status, anonApi, retries, rawFallback }) => {
-    const calls: { url: string; auth: string | null }[] = [];
-    const http = {
-      get: (url: string, opts: any) => {
-        if (url.includes('manifest.json')) return throwError(() => ({ status: 404 }));
-        const auth = opts?.headers?.get('Authorization') ?? null;
-        calls.push({ url, auth });
-        if (!url.includes('api.github.com')) return of({ ok: true });
-        return throwError(() => ({ status: auth ? status : anonApi }));
-      },
-    };
-    TestBed.configureTestingModule({
-      providers: [
-        GitHubFileService,
-        { provide: HttpClient, useValue: http },
-        { provide: AuthService, useValue: { isSignedIn: () => true, getToken: () => Promise.resolve('tok') } },
-      ],
-    });
-    const service = TestBed.inject(GitHubFileService);
-
-    await firstValueFrom(service.fetch$(CONTENT_REPO, 'dashboard/showcase.json', false)).catch(
-      () => undefined,
-    );
-
-    expect(calls[0].auth).toBe('Bearer tok');
-    expect(calls.some((call) => call.auth === null && call.url.includes('api.github.com'))).toBe(retries);
-    expect(calls.some((call) => call.url.includes('raw.githubusercontent.com'))).toBe(rawFallback);
   });
 
   it('encodes the branch in both URLs, keeping slashes literal on the raw host', () => {

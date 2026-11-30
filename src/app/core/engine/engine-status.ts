@@ -1,4 +1,5 @@
-export type EngineState = 'running' | 'ok' | 'failed' | 'none';
+/** `none` is a read that found no run; `unknown` is a read that did not answer. */
+export type EngineState = 'running' | 'ok' | 'failed' | 'none' | 'unknown';
 
 export interface EngineStatus {
   readonly state: EngineState;
@@ -7,6 +8,7 @@ export interface EngineStatus {
 }
 
 export const NO_ENGINE_RUN: EngineStatus = { state: 'none', runId: null, htmlUrl: null };
+export const ENGINE_STATUS_UNKNOWN: EngineStatus = { state: 'unknown', runId: null, htmlUrl: null };
 
 const RUNNING_STATUSES: ReadonlySet<string> = new Set([
   'queued',

@@ -5,11 +5,12 @@ import { vi } from 'vitest';
 
 import { AuthService } from '../auth/auth.service';
 import { BuildResult, EngineService } from './engine.service';
+import { ENGINE_STATUS_UNKNOWN } from './engine-status';
 
 const REF = { owner: 'ada', repo: 'cse-progress', branch: 'main' };
 const CONFLICT = 409;
 
-const UNAUTHORIZED = 401;
+const SERVER_ERROR = 500;
 const RUN_ID = 7;
 
 function setupReads(auth: { isSignedIn: () => boolean; getToken: () => Promise<string | null> }) {
@@ -54,16 +55,13 @@ describe('EngineService Actions reads', () => {
     http.expectNone((r) => r.url.includes('/runs'));
   });
 
-  it('a token rejected with 401 is retried once anonymously and its result is used', async () => {
-    const { http, service } = setupReads({ isSignedIn: () => true, getToken: async () => 'stale' });
+  it('a status read that fails is unknown, not "no run" (the bug: a failed read looked like no run)', () => {
+    const { http, service } = setupReads({ isSignedIn: () => false, getToken: async () => null });
     const results: unknown[] = [];
     service.status$(REF, true).subscribe((status) => results.push(status));
-    const authed = await vi.waitFor(() => http.expectOne((r) => r.headers.has('Authorization')));
-    authed.flush({}, { status: UNAUTHORIZED, statusText: 'Unauthorized' });
-    const anonymous = http.expectOne((r) => !r.headers.has('Authorization'));
-    anonymous.flush({ workflow_runs: [{ id: RUN_ID, status: 'completed', conclusion: 'success', html_url: 'u' }] });
+    http.expectOne((r) => r.url.includes('/runs')).flush(null, { status: SERVER_ERROR, statusText: 'Server Error' });
 
-    expect(results).toEqual([{ state: 'ok', runId: RUN_ID, htmlUrl: 'u' }]);
+    expect(results).toEqual([ENGINE_STATUS_UNKNOWN]);
   });
 });
 

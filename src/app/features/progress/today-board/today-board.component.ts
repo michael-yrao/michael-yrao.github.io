@@ -100,7 +100,7 @@ const NO_REFUSALS: ReadonlyMap<number, string> = new Map();
  *
  * Entirely derived from the summary (`schedule`/`effortCeiling`/`effortFloor` all ride it
  * whole) whenever the displayed week is already on hand — no fetch, instant overview, not a
- * drill. The one exception is `history`: an opt-in fetch (◀, or `WeekNavigation`'s own effect
+ * drill. The one exception is `history`: an opt-in fetch (◀, or `ProgressService`'s week store
  * filling a stale-summary gap on the CURRENT week), never forced by merely rendering a week
  * already on hand. Row/day derivation lives in `board-rows.ts`; week stepping in
  * `week-navigation.ts`.
@@ -177,6 +177,9 @@ export class TodayBoardComponent {
    *  `history` alone can't tell a still-loading fetch apart from one that failed, since both
    *  leave it `null`. */
   readonly historyStatus = input<LoadStatus>('idle');
+  /** The summary's optional `weeks` and `weekStarts` (`ProgressSummary`); absent until a producer emits them. */
+  readonly weeks = input<unknown>();
+  readonly weekStarts = input<unknown>();
   /** Emitted when ◀ needs a week it doesn't have yet — the page wires this to
    *  `ProgressService.loadHistory()`, the same click-triggered opt-in fetch as `trend`. */
   readonly historyRequest = output<void>();
@@ -200,6 +203,8 @@ export class TodayBoardComponent {
 
   private readonly weekNav = new WeekNavigation({
     schedule: this.schedule,
+    weeks: this.weeks,
+    weekStarts: this.weekStarts,
     history: this.history,
     historyStatus: this.historyStatus,
     viewWeekOf: this.viewWeekOf,
@@ -210,25 +215,19 @@ export class TodayBoardComponent {
 
   readonly todayISO = this.weekNav.todayISO;
   readonly displayedWeekOf = this.weekNav.displayedWeekOf;
-  readonly isLoadingWeek = this.weekNav.isLoadingWeek;
-  readonly isHistoryError = this.weekNav.isHistoryError;
+  /** The displayed week's state: only its body shows `loading` / `failed`, never the strip or navigation. */
+  readonly weekKind = computed(() => this.weekNav.displayedState().kind);
   readonly canGoPrev = this.weekNav.canGoPrev;
   readonly canGoNext = this.weekNav.canGoNext;
 
   readonly days = computed(() => this.weekNav.displayedSchedule().days);
-  /** An owner whose repo has truly never had a week (no current schedule and a loaded, empty history)
-   *  gets the setup link; a missing current week with archived weeks still shows the board. */
-  readonly needsSetup = computed(
-    () =>
-      this.isOwnRepo() &&
-      !this.schedule() &&
-      this.weekNav.historyLoaded() &&
-      this.weekNav.sortedWeekStarts().length === 0,
-  );
-  /** True when no schedule (summary or archived) starts on the current week, e.g. a missed Sunday build. */
-  readonly isCurrentWeekMissing = computed(
-    () => !this.weekNav.weeksByStart().has(this.weekNav.currentWeekOf()),
-  );
+  /** An owner whose repo has truly never had a week (a known, empty week index) gets the setup link;
+   *  a missing current week with other weeks on record still shows the board. */
+  readonly needsSetup = computed(() => this.isOwnRepo() && this.weekNav.weekIndex()?.length === 0);
+  /** True only when the current week is confirmed missing (a missed Sunday build); never while it loads or failed. */
+  readonly isCurrentWeekMissing = computed(() => this.weekNav.currentState().kind === 'missing');
+  /** The body of the displayed week is on screen (ready, or a confirmed gap): counts and day rows show. */
+  readonly isWeekBodyShown = computed(() => this.weekKind() === 'ready' || this.weekKind() === 'missing');
 
   readonly effectiveDate = computed<string | null>(() => {
     const list = this.days();
@@ -268,9 +267,16 @@ export class TodayBoardComponent {
       !this.approvedWeeks().has(this.displayedWeekOf()),
   );
 
+  /** The saved-attempt listing could not be read, so "nothing saved today" is unknown. */
+  protected readonly isPendingFailed = computed(() => this.progress.pendingStatus() === 'failed');
+
+  protected recheckPending(): void {
+    this.progress.recheckPending();
+  }
+
   /** The week the Engine menu may rebuild: an approvable draft with no row done or unrated and nothing saved today. */
   protected readonly rebuildWeekOf = computed<string | null>(() => {
-    if (!this.isApprovable() || this.progress.hasSavedToday()) return null;
+    if (!this.isApprovable() || this.isPendingFailed() || this.progress.hasSavedToday()) return null;
     const isTouched = this.days().some((day) => day.items.some((item) => item.done || item.unrated === true));
     return isTouched ? null : this.displayedWeekOf();
   });

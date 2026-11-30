@@ -1,5 +1,7 @@
+import { HttpClient } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { of } from 'rxjs';
 import { Router } from '@angular/router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,6 +11,8 @@ import { PendingAttemptsService } from '../services/pending-attempts.service';
 import { PracticeService } from '../services/practice.service';
 import { ProgressService } from '../services/progress.service';
 import { FIXED_NOW, FIXED_TODAY, useFixedClock } from '../clock/testing';
+import { MINIMAL_SUMMARY_BODY } from '../progress/progress-summary.fixture';
+import { currentWeekStart } from '../utils/local-date';
 import { FINALE_STAGGER_MS, TodaySessionService } from './today-session.service';
 
 useFixedClock();
@@ -35,10 +39,11 @@ function setup(pending: number[] = [], isColdLoad = false, options: SetupOptions
   const router = { navigate, url: '/' };
   const loadSummary = vi.fn();
   const progress = isColdLoad
-    ? { repoRef: signal(null), data: signal(null), status: signal(status), loadSummary }
+    ? { repoRef: signal(null), data: signal(null), status: signal(status), currentWeek: signal({ kind: 'loading' }), loadSummary }
     : {
         repoRef: signal(repoRef),
-        data: signal({ schedule: { days: [{ date: FIXED_TODAY, items }] } }),
+        data: signal({}),
+        currentWeek: signal({ kind: 'ready', week: { weekOf: currentWeekStart(FIXED_TODAY), days: [{ date: FIXED_TODAY, items }] } }),
         status: signal(status),
         loadSummary,
       };
@@ -189,5 +194,45 @@ describe('TodaySessionService', () => {
     const { service } = setup([2]);
     expect(service.isDone(2)).toBe(true);
     expect(service.isDone(1)).toBe(false);
+  });
+
+  it("builds today's queue from a week that arrives only through history", () => {
+    const week = {
+      weekOf: currentWeekStart(FIXED_TODAY),
+      days: [
+        {
+          date: FIXED_TODAY,
+          weekday: 'Wednesday',
+          label: null,
+          units: 2,
+          items: [1, 2, 3].map((lcNumber) => ({ lcNumber, title: 't', technique: null, startComfort: null, difficulty: null, done: false })),
+        },
+      ],
+    };
+    const http = {
+      get: (url: string) => {
+        if (url.includes('schedule-history.json')) return of({ weeks: [week] });
+        if (url.includes('dsa/attempts')) return of([]);
+        return of(MINIMAL_SUMMARY_BODY);
+      },
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: HttpClient, useValue: http },
+        { provide: AuthService, useValue: { resolveRepo: () => 'me/dsa', isSignedIn: () => false } },
+        {
+          provide: PracticeService,
+          useValue: { indexNumbers: signal(new Set([1, 2, 3])), indexRef: signal(REF), ref: signal(REF), data: signal(null), loadIndex: vi.fn() },
+        },
+        { provide: Router, useValue: { navigate: vi.fn(), url: '/' } },
+      ],
+    });
+    const progress = TestBed.inject(ProgressService);
+    const service = TestBed.inject(TodaySessionService);
+    progress.loadSummary('me/dsa');
+    TestBed.tick();
+    TestBed.tick();
+
+    expect(service.queue()).toEqual([1, 2, 3]);
   });
 });

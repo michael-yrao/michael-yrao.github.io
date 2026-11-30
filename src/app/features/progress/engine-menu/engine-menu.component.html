@@ -3,11 +3,17 @@
     type="button"
     role="menuitem"
     class="menu__item"
-    [disabled]="isBuilding()"
+    [disabled]="isBuilding() || isStatusUnknown()"
+    [attr.title]="isStatusUnknown() ? statusUnknownLabel : null"
+    [attr.aria-label]="isStatusUnknown() ? statusUnknownLabel : null"
     (click)="openConfirm(false)"
   >
     {{ buildLabel() }}
-    <span class="menu__meta">{{ buildMeta() }}</span>
+    @if (isStatusUnknown()) {
+      <app-icon name="alert" />
+    } @else {
+      <span class="menu__meta">{{ buildMeta() }}</span>
+    }
   </button>
   @if (rebuildWeekOf() !== null) {
     <button

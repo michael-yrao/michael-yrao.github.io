@@ -1317,13 +1317,10 @@ describe('TodayBoardComponent', () => {
 
 // ── The bug this feature fixes: the board must resolve to the VIEWER's own current week, not
 // whatever week the summary happens to carry (the summary can be stale by the time it's read) —
-// AND, when that leaves the current week missing from `weeksByStart`, it must ask for `history`
-// itself (the constructor's effect): the viewer never presses ◀ to reach a gap on the week
-// that's already on screen by default. ─────────────────────────────────────────────────────
+// and while that week's history is in flight the strip and navigation still render (the week store, not
+// this board, makes the one history request). ─────────────────────────────────────────────────
 describe('TodayBoardComponent — current-week resolution', () => {
-  // Mirrors createFixture(), but subscribes to `historyRequest` BEFORE the first
-  // `detectChanges()` — the auto-request effect can fire on that very first tick, and a
-  // subscription added afterward (as createFixture()'s own callers do) would miss it.
+  // Mirrors createFixture(), but subscribes to `historyRequest` BEFORE the first `detectChanges()`.
   function createFixtureCountingRequests(schedule: Schedule | null) {
     TestBed.configureTestingModule({
       imports: [TodayBoardComponent],
@@ -1392,12 +1389,12 @@ describe('TodayBoardComponent — current-week resolution', () => {
       },
     ],
     [
-      "the summary holds last week (history idle): emits historyRequest once and shows " +
-        "'Loading history…', then renders the fetched current week with no second emit",
+      "the summary holds last week (history never resolves): the strip still shows 7 day buttons " +
+        "over a skeleton, then renders the fetched current week; the board itself emits no request",
       lastWeekSchedule,
       ({ fixture, getRequests }) => {
-        expect(getRequests()).toBe(1);
-        expect(fixture.nativeElement.textContent).toContain('Loading history…');
+        expect(fixture.nativeElement.querySelectorAll('.today-board__day-btn').length).toBe(7);
+        expect(fixture.nativeElement.querySelector('.today-board__skeleton')).toBeTruthy();
 
         fixture.componentRef.setInput('historyStatus', 'ready');
         fixture.componentRef.setInput('history', [currentWeekFromHistory]);
@@ -1405,23 +1402,21 @@ describe('TodayBoardComponent — current-week resolution', () => {
 
         expect(fixture.nativeElement.textContent).toContain('Fetched Problem');
         expectTodayActive(fixture);
-        expect(getRequests()).toBe(1);
+        expect(getRequests()).toBe(0);
       },
     ],
     [
-      'no summary at all: emits historyRequest once, then falls back to the synthetic empty ' +
-        'current week once history resolves empty (the 404 case)',
+      'no summary at all: falls back to the synthetic empty current week once history resolves ' +
+        'empty (the 404 case)',
       null,
       ({ fixture, getRequests }) => {
-        expect(getRequests()).toBe(1);
-
         fixture.componentRef.setInput('historyStatus', 'ready');
         fixture.componentRef.setInput('history', []);
         fixture.detectChanges();
 
         expect(fixture.componentInstance.days().map((d) => d.date)).toEqual(currentWeekDates);
         expectTodayActive(fixture);
-        expect(getRequests()).toBe(1);
+        expect(getRequests()).toBe(0);
 
         const toggle: HTMLButtonElement = fixture.nativeElement.querySelector('.today-board__expand-toggle');
         toggle.click();
@@ -1435,7 +1430,7 @@ describe('TodayBoardComponent — current-week resolution', () => {
     ],
   ];
 
-  it('resolves to the current week, requesting history exactly when the summary does not already carry it', () => {
+  it('resolves to the current week from the summary or from history, with the strip always drawn', () => {
     for (const [, schedule, verify] of cases) {
       TestBed.resetTestingModule();
       verify(createFixtureCountingRequests(schedule));
@@ -1508,7 +1503,7 @@ describe('TodayBoardComponent — week navigation', () => {
     expect(fixture.componentInstance.effectiveDate()).toBe(lastWeekOf);
 
     // (f) ◀ to a week nobody has yet, then the history fetch it triggered comes back an
-    // error (`history` stays null): the loading hint is replaced by the error hint + Retry,
+    // error (`history` stays null): the week body shows the Retry icon (the strip stays),
     // and Retry re-emits historyRequest.
     TestBed.resetTestingModule();
     fixture = createFixture(null);
@@ -1518,10 +1513,9 @@ describe('TodayBoardComponent — week navigation', () => {
     fixture.componentRef.setInput('historyStatus', 'error');
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.textContent).toContain("Couldn't load past weeks.");
-    expect(fixture.nativeElement.textContent).not.toContain('Loading history…');
+    expect(fixture.nativeElement.querySelectorAll('.today-board__day-btn').length).toBe(7);
 
-    const retryBtn: HTMLButtonElement = fixture.nativeElement.querySelector('.today-board__expand-toggle');
+    const retryBtn: HTMLButtonElement = fixture.nativeElement.querySelector('button[aria-label="Retry"]');
     retryBtn.click();
     fixture.detectChanges();
     expect(requests).toBe(2); // the initial ◀ fetch, plus this Retry
@@ -1813,7 +1807,7 @@ describe('TodayBoardComponent setup CTA', () => {
       providers: [
         provideRouter([]),
         { provide: EngineService, useValue: { status$: () => of(NO_ENGINE_RUN) } },
-        { provide: ProgressService, useValue: { refresh: () => undefined, repoRef: signal(null), data: signal(null) } },
+        { provide: ProgressService, useValue: { refresh: () => undefined, repoRef: signal(null), data: signal(null), pendingStatus: signal('ready') } },
       ],
     });
     const fixture = TestBed.createComponent(TodayBoardComponent);
@@ -1823,6 +1817,20 @@ describe('TodayBoardComponent setup CTA', () => {
     fixture.detectChanges();
     const link = fixture.nativeElement.querySelector('a[href="/start"]');
     expect(link !== null).toBe(hasLink);
+  });
+});
+
+describe('TodayBoardComponent isCurrentWeekMissing', () => {
+  it.each<{ name: string; historyStatus: LoadStatus; weekStarts?: string[]; isMissing: boolean }>([
+    { name: 'false while the current week loads', historyStatus: 'loading', isMissing: false },
+    { name: 'false when its history failed', historyStatus: 'error', isMissing: false },
+    { name: 'true when the index confirms a gap', historyStatus: 'idle', weekStarts: [addDaysISO(currentWeekStart(FIXED_TODAY), -7)], isMissing: true },
+  ])('$name', ({ historyStatus, weekStarts, isMissing }) => {
+    const fixture = createFixture(null);
+    fixture.componentRef.setInput('historyStatus', historyStatus);
+    if (weekStarts) fixture.componentRef.setInput('weekStarts', weekStarts);
+    fixture.detectChanges();
+    expect(fixture.componentInstance.isCurrentWeekMissing()).toBe(isMissing);
   });
 });
 
@@ -1861,7 +1869,7 @@ describe('TodayBoardComponent engine menu', () => {
       providers: [
         provideRouter([]),
         { provide: EngineService, useValue: { status$: () => of(NO_ENGINE_RUN), versions: async () => null } },
-        { provide: ProgressService, useValue: { refresh: () => undefined, repoRef: signal(null), data: signal(null) } },
+        { provide: ProgressService, useValue: { refresh: () => undefined, repoRef: signal(null), data: signal(null), pendingStatus: signal('ready') } },
       ],
     });
     const fixture = TestBed.createComponent(TodayBoardComponent);
@@ -1886,7 +1894,7 @@ describe('TodayBoardComponent approve control', () => {
         },
         {
           provide: ProgressService,
-          useValue: { refresh, repoRef: signal(null), data: signal(null), hasSavedToday: signal(false) },
+          useValue: { refresh, repoRef: signal(null), data: signal(null), hasSavedToday: signal(false), pendingStatus: signal('ready') },
         },
       ],
     });
@@ -1928,6 +1936,7 @@ describe('TodayBoardComponent rebuildWeekOf', () => {
     isDraft: boolean;
     isOwnRepo: boolean;
     hasSavedToday: boolean;
+    pendingStatus?: 'ready' | 'failed';
     item: Partial<ScheduleItem>;
     isOffered: boolean;
   }>([
@@ -1937,7 +1946,8 @@ describe('TodayBoardComponent rebuildWeekOf', () => {
     { name: 'not a draft withholds it', isDraft: false, isOwnRepo: true, hasSavedToday: false, item: {}, isOffered: false },
     { name: 'not your repo withholds it', isDraft: true, isOwnRepo: false, hasSavedToday: false, item: {}, isOffered: false },
     { name: 'a save today withholds it', isDraft: true, isOwnRepo: true, hasSavedToday: true, item: {}, isOffered: false },
-  ])('$name', ({ isDraft, isOwnRepo, hasSavedToday, item, isOffered }) => {
+    { name: 'a failed saved-attempt read withholds it', isDraft: true, isOwnRepo: true, hasSavedToday: false, pendingStatus: 'failed', item: {}, isOffered: false },
+  ])('$name', ({ isDraft, isOwnRepo, hasSavedToday, pendingStatus = 'ready', item, isOffered }) => {
     TestBed.configureTestingModule({
       imports: [TodayBoardComponent],
       providers: [
@@ -1945,7 +1955,13 @@ describe('TodayBoardComponent rebuildWeekOf', () => {
         { provide: EngineService, useValue: { status$: () => of(NO_ENGINE_RUN), versions: async () => null } },
         {
           provide: ProgressService,
-          useValue: { refresh: vi.fn(), repoRef: signal(null), data: signal(null), hasSavedToday: signal(hasSavedToday) },
+          useValue: {
+            refresh: vi.fn(),
+            repoRef: signal(null),
+            data: signal(null),
+            hasSavedToday: signal(hasSavedToday),
+            pendingStatus: signal(pendingStatus),
+          },
         },
       ],
     });
@@ -1970,7 +1986,7 @@ describe('TodayBoardComponent run-through control', () => {
       providers: [
         provideRouter([]),
         { provide: EngineService, useValue: { status$: () => of(NO_ENGINE_RUN), versions: async () => null } },
-        { provide: ProgressService, useValue: { refresh: () => undefined } },
+        { provide: ProgressService, useValue: { refresh: () => undefined, pendingStatus: signal('ready') } },
         {
           provide: TodaySessionService,
           useValue: {
@@ -2012,7 +2028,7 @@ describe('TodayBoardComponent run-through control', () => {
       providers: [
         provideRouter([]),
         { provide: EngineService, useValue: { status$: () => of(NO_ENGINE_RUN), versions: async () => null } },
-        { provide: ProgressService, useValue: { refresh: () => undefined } },
+        { provide: ProgressService, useValue: { refresh: () => undefined, pendingStatus: signal('ready') } },
         {
           provide: TodaySessionService,
           useValue: { queue: () => [39], active: () => false, doneCount: () => 0, contains: (n: number) => n === 39, startAt },

@@ -463,6 +463,19 @@ $workload-planned-opacity: 0.35;
   margin: 0;
 }
 
+// The week body while its history loads: two blocks the height of a bar and a row.
+.today-board__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+.today-board__skeleton-block {
+  display: block;
+  height: 2rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-raised);
+}
+
 .today-board__setup a { margin-left: var(--space-sm); color: var(--color-accent); }
 
 // The trend panel — full row width, same idea as the Problems tab's `.problem__chart`.

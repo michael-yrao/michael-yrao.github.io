@@ -3,7 +3,7 @@ import { of } from 'rxjs';
 import { vi } from 'vitest';
 
 import { BuildResult, ENGINE_DELAY, EngineService } from '../../../core/engine/engine.service';
-import { EngineStatus, NO_ENGINE_RUN } from '../../../core/engine/engine-status';
+import { ENGINE_STATUS_UNKNOWN, EngineStatus, NO_ENGINE_RUN } from '../../../core/engine/engine-status';
 import { EngineUpdate } from '../../../core/engine/engine-update';
 import { ProgressService } from '../../../core/services/progress.service';
 import { useFixedClock } from '../../../core/clock/testing';
@@ -367,6 +367,21 @@ describe('EngineMenuComponent', () => {
     const { el, openMenu } = await mountMenu({ status });
     openMenu();
     expect(rowTexts(el)).toEqual(row === null ? [] : [row]);
+  });
+
+  it('an unknown status disables Build, draws the alert mark and shows no meta text', async () => {
+    vi.setSystemTime(WEDNESDAY_NOON);
+    const { el, openMenu } = await mountMenu({ status: ENGINE_STATUS_UNKNOWN });
+    openMenu();
+    const build = item(el, 'Build next week');
+    const mark = build?.querySelector('app-icon');
+
+    expect(build?.disabled).toBe(true);
+    expect(mark?.getAttribute('name')).toBe('alert');
+    expect(build?.getAttribute('title')).toBe('Build status unknown');
+    expect(build?.getAttribute('aria-label')).toBe('Build status unknown');
+    expect(mark?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+    expect(meta(build)).toBeUndefined();
   });
 
   it.each<{ name: string; buildResult: BuildResult; row: string }>([

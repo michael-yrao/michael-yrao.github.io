@@ -1,8 +1,9 @@
 // Owns which week the today board shows: the weeks on hand, ◀/▶ stepping, and the lazy archived-history request.
-import { Signal, WritableSignal, computed, effect, inject, untracked } from '@angular/core';
+import { Signal, WritableSignal, computed, inject } from '@angular/core';
 
 import { SessionClock } from '../../../core/clock/session-clock.service';
 import { Schedule } from '../../../core/models/progress.model';
+import { WeekState, weekBodies, weekIndex, weekState } from '../../../core/progress/schedule-weeks';
 import { LoadStatus } from '../../../core/services/progress.service';
 import { addDaysISO } from '../../../core/utils/local-date';
 import { emptyWeek } from './board-rows';
@@ -11,6 +12,9 @@ const DAYS_PER_WEEK = 7;
 
 export interface WeekNavigationDeps {
   readonly schedule: Signal<Schedule | null | undefined>;
+  /** The summary's optional `weeks` and `weekStarts` (see `ProgressSummary`). */
+  readonly weeks: Signal<unknown>;
+  readonly weekStarts: Signal<unknown>;
   readonly history: Signal<Schedule[] | null>;
   readonly historyStatus: Signal<LoadStatus>;
   /** Which week is on screen — null means "the current week". Owned by the view-state service
@@ -24,7 +28,7 @@ export interface WeekNavigationDeps {
   readonly onWeekChange: () => void;
 }
 
-/** Must be constructed in an injection context (it registers the stale-summary gap effect). */
+/** Must be constructed in an injection context (it injects the session clock). */
 export class WeekNavigation {
   private readonly clock = inject(SessionClock);
   readonly todayISO = this.clock.today;
@@ -33,16 +37,23 @@ export class WeekNavigation {
   /** Every week the board currently has data for, keyed by its own `weekOf` — the live
    *  summary plus whatever archived weeks history has delivered. The summary wins on a
    *  matching `weekOf` (it's the freshest export); history only fills in weeks the summary
-   *  doesn't carry. */
-  readonly weeksByStart = computed<ReadonlyMap<string, Schedule>>(() => {
-    const map = new Map<string, Schedule>();
-    for (const week of this.deps.history() ?? []) map.set(week.weekOf, week);
-    const summary = this.deps.schedule();
-    if (summary) map.set(summary.weekOf, summary);
-    return map;
-  });
+   *  doesn't carry. The same rule `ProgressService` applies (`schedule-weeks.ts`). */
+  readonly weeksByStart = computed<ReadonlyMap<string, Schedule>>(() =>
+    weekBodies({ weeks: this.deps.weeks(), schedule: this.deps.schedule() }, this.deps.history()),
+  );
 
-  readonly sortedWeekStarts = computed(() => [...this.weeksByStart().keys()].sort());
+  /** Every week start that exists, or null while that is still unknown. */
+  readonly weekIndex = computed(() => weekIndex(this.deps.weekStarts(), this.deps.history(), this.weeksByStart()));
+
+  readonly sortedWeekStarts = computed(() => this.weekIndex() ?? []);
+
+  /** The state of one week: ready, a confirmed gap, still loading, or failed to load. */
+  stateOf(weekOf: string): WeekState {
+    return weekState(this.weeksByStart(), this.weekIndex(), this.deps.historyStatus(), weekOf);
+  }
+
+  readonly currentState = computed(() => this.stateOf(this.currentWeekOf()));
+  readonly displayedState = computed(() => this.stateOf(this.displayedWeekOf()));
 
   /** Whether the archived-weeks fetch has resolved at least once — `history` stays `null`
    *  until then (loading or never requested), and is always an array (possibly empty)
@@ -52,29 +63,12 @@ export class WeekNavigation {
   readonly displayedWeekOf = computed(() => this.deps.viewWeekOf() ?? this.currentWeekOf());
 
   /** The week actually on screen: a real entry from `weeksByStart` when one exists, else a
-   *  synthetic empty week — covering both the current week (no schedule generated yet) and a
-   *  past week history has finished loading but genuinely has no entry for (a gap: gamify.py
-   *  skips a week whose Daily Schedule table parses empty). Never used while that specific
-   *  week's history fetch is still in flight — see `isLoadingWeek`. */
+   *  synthetic empty week, so the strip and navigation always render. Whether that empty week
+   *  means a gap, a load in flight or a failed load is `displayedState`'s to say. */
   readonly displayedSchedule = computed<Schedule>(() => {
     const weekOf = this.displayedWeekOf();
     return this.weeksByStart().get(weekOf) ?? emptyWeek(weekOf);
   });
-
-  /** True only while waiting on the history fetch FOR the displayed week specifically — a week
-   *  already found in `weeksByStart` never needs it, and a failed fetch is `isHistoryError`'s
-   *  state to report, not this one's. */
-  readonly isLoadingWeek = computed(() => {
-    if (this.deps.historyStatus() === 'error') return false;
-    return this.needsHistoryFor(this.displayedWeekOf());
-  });
-
-  /** True when the displayed week would otherwise be stuck on `isLoadingWeek` AND the history
-   *  fetch it's waiting on has actually failed — `history` alone stays `null` in both the
-   *  still-loading and the failed case, so `historyStatus` is what tells them apart. */
-  readonly isHistoryError = computed(
-    () => this.deps.historyStatus() === 'error' && this.needsHistoryFor(this.displayedWeekOf()),
-  );
 
   /** ◀ is enabled until history has loaded and confirmed there's nothing earlier than the
    *  displayed week — before that we don't yet know the boundary, so a click can still fetch. */
@@ -95,21 +89,7 @@ export class WeekNavigation {
     return this.sortedWeekStarts().some((w) => w > displayed);
   });
 
-  constructor(private readonly deps: WeekNavigationDeps) {
-    // The summary only regenerates on commit, so a viewer opening the board on a day with no
-    // fresh commit yet has a CURRENT week that's simply missing from `weeksByStart` — the same
-    // gap `prevWeek()` already asks history to fill, just one the viewer never has to press
-    // ◀ to hit. Fires once per gap: `historyStatus` moves off 'idle' (to 'loading') as soon as
-    // the page's loadHistory() answers this, and every later run then returns before the request.
-    effect(() => {
-      const currentWeekOf = this.currentWeekOf();
-      if (this.displayedWeekOf() !== currentWeekOf) return;
-      if (this.weeksByStart().has(currentWeekOf)) return;
-      if (this.deps.history() !== null) return;
-      if (this.deps.historyStatus() !== 'idle') return;
-      untracked(() => this.deps.requestHistory());
-    });
-  }
+  constructor(private readonly deps: WeekNavigationDeps) {}
 
   /** Steps the board back one calendar week. Always moves (even into a week not yet on hand —
    *  see `displayedSchedule`'s gap/loading handling); when the target isn't in `weeksByStart`
@@ -134,19 +114,10 @@ export class WeekNavigation {
     if (!alreadyKnown && !this.historyLoaded()) this.deps.requestHistory();
   }
 
-  /** The "Couldn't load past weeks." hint's Retry button — just re-requests history, same
+  /** The failed week body's Retry button — just re-requests history, same
    *  idempotent `loadHistory()` `prevWeek()` already triggers. */
   retryHistory(): void {
     this.deps.requestHistory();
-  }
-
-  /** Whether the given week needs the archived history fetch to resolve before it can be shown
-   *  at all (it's not already on hand, in the live summary or in history) — the CURRENT week is
-   *  not exempt: the summary only regenerates on commit, so it can just as easily be the one
-   *  missing (see the constructor's effect). */
-  private needsHistoryFor(weekOf: string): boolean {
-    if (this.weeksByStart().has(weekOf)) return false;
-    return !this.historyLoaded();
   }
 
   /** Moving to a different week always drops the explicit day pick (a day selected in the old

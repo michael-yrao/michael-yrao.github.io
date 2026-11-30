@@ -27,13 +27,19 @@ interface PendingState {
   readonly provisional: ReadonlySet<number>;
   readonly refused: ReadonlyMap<number, string>;
   readonly hasSavedToday: boolean;
+  /** `failed` when the listing could not be read: the other fields are then unknown, not "nothing saved". */
+  readonly status: PendingStatus;
 }
 
-const EMPTY_STATE: PendingState = {
+/** `idle` before the first read; `failed` after a listing that could not be read. */
+export type PendingStatus = 'idle' | 'ready' | 'failed';
+
+const FAILED_STATE: PendingState = {
   pending: NO_NUMBERS,
   provisional: NO_NUMBERS,
   refused: NO_REFUSALS,
   hasSavedToday: false,
+  status: 'failed',
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -59,8 +65,8 @@ function parseRefused(text: string): ReadonlyMap<number, string> {
  * What today's attempt folder (the session date's) says before the fold lands in the summary:
  * which open board rows already have a finished attempt saved (`pending`), which of those are
  * still unrated (`provisional`), which saves the fold refused (`refused`, with the reason), and
- * whether any finished save exists at all (`hasSavedToday`). A failed read is "nothing": no
- * mark rather than a wrong one.
+ * whether any finished save exists at all (`hasSavedToday`). A failed read shows no marks and sets
+ * `status` to `failed`: unknown, which a consumer must not read as "nothing saved".
  */
 @Injectable({ providedIn: 'root' })
 export class PendingAttemptsService {
@@ -68,6 +74,7 @@ export class PendingAttemptsService {
   private readonly provisionalSet = signal<ReadonlySet<number>>(NO_NUMBERS);
   private readonly refusedMap = signal<ReadonlyMap<number, string>>(NO_REFUSALS);
   private readonly savedToday = signal(false);
+  private readonly statusState = signal<PendingStatus>('idle');
 
   /** Open rows with a finished attempt file (rated or provisional). */
   readonly pending: Signal<ReadonlySet<number>> = this.pendingSet.asReadonly();
@@ -77,6 +84,8 @@ export class PendingAttemptsService {
   readonly refused: Signal<ReadonlyMap<number, string>> = this.refusedMap.asReadonly();
   /** Any finished (complete or provisional) attempt file in the folder, on an open row or not. */
   readonly hasSavedToday: Signal<boolean> = this.savedToday.asReadonly();
+  /** Whether the last listing was read. `failed` makes every other signal unknown, so no consumer may act on them. */
+  readonly status: Signal<PendingStatus> = this.statusState.asReadonly();
 
   // A slow earlier load must not overwrite a newer one.
   private seq = 0;
@@ -97,6 +106,7 @@ export class PendingAttemptsService {
       this.provisionalSet.set(state.provisional);
       this.refusedMap.set(state.refused);
       this.savedToday.set(state.hasSavedToday);
+      this.statusState.set(state.status);
     }
     return state.pending;
   }
@@ -124,9 +134,10 @@ export class PendingAttemptsService {
         provisional: new Set(openFiles.filter((file) => file.isProvisional).map((file) => file.number)),
         refused,
         hasSavedToday: isSaved || otherFiles.some((file) => file.isComplete),
+        status: 'ready',
       };
     } catch {
-      return EMPTY_STATE; // a failed listing counts as nothing saved
+      return FAILED_STATE;
     }
   }
 

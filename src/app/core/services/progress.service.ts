@@ -1,4 +1,4 @@
-import { Injectable, Signal, computed, signal } from '@angular/core';
+import { Injectable, Signal, computed, effect, signal, untracked } from '@angular/core';
 import { Observable, catchError, map, of, throwError } from 'rxjs';
 
 import {
@@ -25,7 +25,8 @@ import {
   httpErrorMessage,
   invalidSlugMessage,
 } from './github-file.service';
-import { PendingAttemptsService } from './pending-attempts.service';
+import { PendingAttemptsService, PendingStatus } from './pending-attempts.service';
+import { WeekState, weekBodies, weekIndex, weekState } from '../progress/schedule-weeks';
 import { SessionClock } from '../clock/session-clock.service';
 
 // The dashboard renders any repo that follows the cse-coach schema. This is the default
@@ -166,6 +167,18 @@ export class ProgressService {
   readonly refused: Signal<ReadonlyMap<number, string>>;
   /** Any finished attempt is saved in today's folder, folded or not. */
   readonly hasSavedToday: Signal<boolean>;
+  /** Whether the saved-attempt listing was read: `failed` means unknown, never "nothing saved". */
+  readonly pendingStatus: Signal<PendingStatus>;
+
+  /** The one week store: every week body on hand (history, the summary's `weeks`, its legacy `schedule`). */
+  readonly weekBodies = computed(() => weekBodies(this.data(), this.history()));
+  /** Every week start that exists, or null while that is unknown. */
+  readonly weekIndex = computed(() => weekIndex(this.data()?.weekStarts, this.history(), this.weekBodies()));
+  /** The current session week's state, on the session clock. */
+  readonly currentWeek = computed(() => this.weekFor(this.clock.weekOf()));
+
+  /** True when the pending lookup ran while today's week was still loading, so it must run again once it lands. */
+  private isPendingLookupStale = false;
 
   readonly repoSlug = computed(() => {
     const s = this.source();
@@ -186,6 +199,23 @@ export class ProgressService {
     this.provisional = pendingAttempts.provisional;
     this.refused = pendingAttempts.refused;
     this.hasSavedToday = pendingAttempts.hasSavedToday;
+    this.pendingStatus = pendingAttempts.status;
+    // The store's one history request: the summary alone cannot answer for the current week.
+    effect(() => {
+      if (this.status() !== 'ready' || this.currentWeek().kind !== 'loading') return;
+      if (this.historyStatus() === 'idle') untracked(() => this.loadHistory());
+    });
+  }
+
+  /** The state of the week starting `weekOf`, read from the one store. */
+  weekFor(weekOf: string): WeekState {
+    return weekState(this.weekBodies(), this.weekIndex(), this.historyStatus(), weekOf);
+  }
+
+  /** Reads today's saved attempts again, the way a summary load does. */
+  recheckPending(): void {
+    const ref = this.source();
+    if (ref) this.trackPending(ref, this.seq);
   }
 
   /** Parse "owner/name" or "owner/name@branch"; empty/missing input falls back to the
@@ -319,6 +349,7 @@ export class ProgressService {
   /** Looks up today's saved-but-unfolded attempts, then keeps polling the summary while any remain. */
   private trackPending(ref: RepoRef, requestId: number): void {
     const today = this.clock.today();
+    this.isPendingLookupStale = this.currentWeek().kind === 'loading';
     void this.pendingAttempts
       .load(ref, today, this.openNumbersFor(today))
       .then((pending) => this.schedulePoll(ref, requestId, pending));
@@ -326,9 +357,17 @@ export class ProgressService {
 
   /** Lc numbers of the day's rows that are not yet done. */
   private openNumbersFor(isoDate: string): ReadonlySet<number> {
-    const day = this.data()?.schedule?.days.find((d) => d.date === isoDate);
+    const week = this.currentWeek();
+    const day = week.kind === 'ready' ? week.week.days.find((d) => d.date === isoDate) : undefined;
     const open = (day?.items ?? []).filter((item) => !item.done && item.lcNumber !== null);
     return new Set(open.map((item) => item.lcNumber as number));
+  }
+
+  /** Once today's week lands from history, repeats the lookup that ran without its open rows. */
+  private recheckStaleLookup(): void {
+    if (!this.isPendingLookupStale || this.status() !== 'ready') return;
+    this.isPendingLookupStale = false;
+    this.recheckPending();
   }
 
   private schedulePoll(ref: RepoRef, requestId: number, pending: ReadonlySet<number>): void {
@@ -422,6 +461,7 @@ export class ProgressService {
           }
           this.history.set(weeks);
           this.historyStatus.set('ready');
+          this.recheckStaleLookup();
         },
         error: () => {
           if (mine !== this.historySeq) return;

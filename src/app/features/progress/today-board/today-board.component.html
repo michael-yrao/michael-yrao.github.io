@@ -178,7 +178,7 @@
 
 <div class="today-board">
   <div class="today-board__top">
-    @if (!isLoadingWeek() && !isHistoryError()) {
+    @if (isWeekBodyShown()) {
       @if (expanded()) {
         <span class="today-board__week-head"
           ><span class="today-board__count"
@@ -196,6 +196,15 @@
       }
     }
     <div class="today-board__week-nav">
+      @if (isOwnRepo() && isPendingFailed()) {
+        <button
+          type="button"
+          class="today-board__week-nav-btn"
+          aria-label="Recheck saved attempts"
+          title="Recheck saved attempts"
+          (click)="recheckPending()"
+        ><app-icon name="alert" [size]="14" /></button>
+      }
       @if (runControl(); as run) {
         <button
           type="button"
@@ -246,11 +255,6 @@
       No week built yet.
       <a routerLink="/start">Set up my track</a>
     </p>
-  } @else if (isLoadingWeek()) {
-    <p class="today-board__hint">Loading history…</p>
-  } @else if (isHistoryError()) {
-    <p class="today-board__hint">Couldn't load past weeks.</p>
-    <button type="button" class="today-board__expand-toggle" (click)="retryHistory()">Retry</button>
   } @else {
     <div class="today-board__strip">
       <div class="today-board__day-group" role="group" aria-label="Select a day">
@@ -270,7 +274,16 @@
       </button>
     </div>
 
-    @if (!expanded()) {
+    @if (weekKind() === 'loading') {
+      <div class="today-board__skeleton" aria-hidden="true">
+        <span class="today-board__skeleton-block"></span>
+        <span class="today-board__skeleton-block"></span>
+      </div>
+    } @else if (weekKind() === 'failed') {
+      <button type="button" class="today-board__week-nav-btn" aria-label="Retry" title="Retry" (click)="retryHistory()">
+        <app-icon name="reset" [size]="14" />
+      </button>
+    } @else if (!expanded()) {
       @if (selectedDay(); as day) {
         @if (workloadBar(); as w) {
           <div class="today-board__workload">

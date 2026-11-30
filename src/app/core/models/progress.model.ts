@@ -372,6 +372,10 @@ export interface ProgressSummary {
    *  compact rows) so Today's board renders with no fetch. null when no current weekly
    *  schedule file was found. */
   schedule?: Schedule | null;
+  /** Optional (a producer emits it later): every week body the summary carries. Absent or malformed counts as absent. */
+  weeks?: Schedule[];
+  /** Optional (a producer emits it later): every week start that exists, so a gap week is known to be missing. */
+  weekStarts?: string[];
   /** The learner's daily effort-budget ceiling/floor (units) — backs the Today's-board
    *  workload bar's Heavy (>= 0.9x ceiling) / Light (<= floor) / Moderate bands. */
   effortCeiling?: number;

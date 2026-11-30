@@ -1,11 +1,13 @@
 import { TestBed } from '@angular/core/testing';
 
-import { useFixedClock } from '../clock/testing';
+import { FIXED_TODAY, useFixedClock } from '../clock/testing';
 import { HttpClient } from '@angular/common/http';
-import { of, throwError } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 
 import { ProgressService, DEFAULT_REPO, DEFAULT_BRANCH } from './progress.service';
-import { ProgressData } from '../models/progress.model';
+import { PendingAttemptsService } from './pending-attempts.service';
+import { ProgressData, Schedule } from '../models/progress.model';
+import { currentWeekStart } from '../utils/local-date';
 import { MINIMAL_SUMMARY_BODY } from '../progress/progress-summary.fixture';
 
 // A recording HttpClient stub: captures every get() and returns a valid minimal contract,
@@ -324,5 +326,57 @@ describe('ProgressService — loadHistory on a missing schedule-history.json', (
     // summary's own status/error.
     expect(service.status()).toBe('ready');
     expect(service.error()).toBeNull();
+  });
+});
+
+// The week store: a summary with no `schedule` (a gap-day export) leaves the current week to history.
+describe('ProgressService — the week store', () => {
+  const currentWeekOf = currentWeekStart(FIXED_TODAY);
+  const todaysWeek: Schedule = {
+    weekOf: currentWeekOf,
+    days: [
+      {
+        date: FIXED_TODAY,
+        weekday: 'Wednesday',
+        label: null,
+        units: 2,
+        items: [
+          { lcNumber: 1, title: 'A', technique: null, startComfort: null, difficulty: null, done: false },
+          { lcNumber: 2, title: 'B', technique: null, startComfort: null, difficulty: null, done: false },
+          { lcNumber: 3, title: 'C', technique: null, startComfort: null, difficulty: null, done: true },
+        ],
+      },
+    ],
+  };
+
+  function setup(history$: Observable<unknown>) {
+    const urls: string[] = [];
+    const http = {
+      get: (url: string): Observable<unknown> => {
+        urls.push(url);
+        if (url.includes('schedule-history.json')) return history$;
+        if (url.includes('dsa/attempts')) return of([]);
+        return of(MINIMAL_SUMMARY_BODY);
+      },
+    };
+    TestBed.configureTestingModule({ providers: [ProgressService, { provide: HttpClient, useValue: http }] });
+    const service = TestBed.inject(ProgressService);
+    const load = vi.spyOn(TestBed.inject(PendingAttemptsService), 'load');
+    service.loadSummary(null);
+    TestBed.tick();
+    TestBed.tick();
+    return { service, urls, load };
+  }
+
+  it('requests history once while the current week is unknown, and stays loading', () => {
+    const { service, urls } = setup(new Observable(() => {}));
+    expect(urls.filter((url) => url.includes('schedule-history.json')).length).toBe(1);
+    expect(service.currentWeek().kind).toBe('loading');
+  });
+
+  it("a current week that arrives only through history gives the pending lookup today's open rows", () => {
+    const { service, load } = setup(of({ weeks: [todaysWeek] }));
+    expect(service.currentWeek().kind).toBe('ready');
+    expect([...load.mock.calls.at(-1)![2]]).toEqual([1, 2]);
   });
 });

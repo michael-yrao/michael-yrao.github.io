@@ -19,6 +19,7 @@ import { RepoRef } from '../../../core/services/github-file.service';
 import { ProgressService } from '../../../core/services/progress.service';
 import { SessionClock } from '../../../core/clock/session-clock.service';
 import { shortMonthDay } from '../../../core/utils/local-date';
+import { IconComponent } from '../../../shared/components/icon/icon.component';
 import { MenuComponent, MenuDotState } from '../../../shared/components/menu/menu.component';
 import { ModalComponent } from '../../../shared/components/modal/modal.component';
 
@@ -28,6 +29,7 @@ export const ENGINE_POLL_MAX = 60;
 const BUILD_DAY_META = 'today';
 const OFF_BUILD_DAY_META = 'closes this week';
 const MISSING_WEEK_META = 'missing';
+const STATUS_UNKNOWN_LABEL = 'Build status unknown';
 const BUILD_LABEL = 'Build next week…';
 const MISSING_WEEK_BUILD_LABEL = 'Build this week…';
 const CONFIRM_HEADING = 'Build next week now?';
@@ -79,7 +81,7 @@ interface ResultSegment {
   selector: 'app-engine-menu',
   templateUrl: './engine-menu.component.html',
   styleUrl: './engine-menu.component.scss',
-  imports: [MenuComponent, ModalComponent],
+  imports: [IconComponent, MenuComponent, ModalComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class EngineMenuComponent {
@@ -120,6 +122,7 @@ export class EngineMenuComponent {
     if (this.isBuilding() || this.status().state === 'running') return 'running';
     return this.status().state === 'failed' ? 'failed' : 'none';
   });
+  protected readonly isStatusUnknown = computed(() => this.status().state === 'unknown');
   protected readonly buildMeta = computed(() => {
     if (this.isWeekMissing()) return MISSING_WEEK_META;
     return isBuildDay(this.clock.today()) ? BUILD_DAY_META : OFF_BUILD_DAY_META;
@@ -162,6 +165,7 @@ export class EngineMenuComponent {
   }
 
   protected readonly rebuildLabel = REBUILD_LABEL;
+  protected readonly statusUnknownLabel = STATUS_UNKNOWN_LABEL;
 
   protected openConfirm(isRebuild: boolean): void {
     this.isRebuildConfirm.set(isRebuild);
@@ -201,7 +205,7 @@ export class EngineMenuComponent {
       const step = this.step();
       return { text: step === null ? RUN_ROWS.running : `⟳ ${step}`, url: htmlUrl };
     }
-    if (state === 'none') return null;
+    if (state === 'none' || state === 'unknown') return null;
     return { text: RUN_ROWS[state], url: htmlUrl };
   }
 

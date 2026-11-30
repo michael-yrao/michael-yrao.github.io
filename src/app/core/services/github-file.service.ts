@@ -1,9 +1,9 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { HttpClient } from '@angular/common/http';
 import { Observable, catchError, firstValueFrom, from, map, of, shareReplay, switchMap, tap, throwError } from 'rxjs';
 
-import { AuthService } from '../auth/auth.service';
 import { CONTENT_REPO_SLUG, DEMO_REPO_SLUG } from '../data/site-links';
+import { GithubRead, GithubReadService, readError } from '../github/github-read';
 import { contractCache, contractKey, contractKeyPrefix } from './contract-cache';
 import { ContractManifest, MANIFEST_FILE, manifestHash, parseManifest } from './contract-manifest';
 
@@ -45,8 +45,13 @@ const RATE_LIMIT_STATUS = 403;
 const TOO_MANY_REQUESTS_STATUS = 429;
 const SERVER_ERROR_STATUS = 500;
 const OFFLINE_STATUS = 0;
-// A stale or revoked user token must not hide public content; a private repo still 404s anonymously.
-const TOKEN_REJECTED_STATUSES: readonly number[] = [401, 403];
+/** The Contents-API read: the raw body, not the JSON envelope. */
+const API_READ = { headers: { Accept: 'application/vnd.github.raw' } } as const;
+
+/** A read's body; every other outcome is thrown as the HTTP error it stood for, as before the shared reader. */
+function bodyOrThrow$<T>(read: GithubRead<T>): Observable<T> {
+  return read.kind === 'ok' ? of(read.body) : throwError(() => readError(read));
+}
 
 /** One entry of a directory listing: its file name and `file` / `dir` kind. */
 export interface DirEntry {
@@ -136,7 +141,7 @@ export function httpErrorMessage(
  */
 @Injectable({ providedIn: 'root' })
 export class GitHubFileService {
-  private readonly auth = inject(AuthService);
+  private readonly read = inject(GithubReadService);
 
   constructor(private readonly http: HttpClient) {}
 
@@ -184,52 +189,19 @@ export class GitHubFileService {
     this.settledManifests = new Set(this.settledManifests).add(refKey);
   }
 
-  /** The Contents-API headers; a token adds `Authorization: Bearer`. */
-  private apiHeaders(token: string | null): HttpHeaders {
-    const headers = new HttpHeaders({ Accept: 'application/vnd.github.raw' });
-    return token ? headers.set('Authorization', `Bearer ${token}`) : headers;
-  }
-
-  /** Signed out: `anonymous$` exactly as before, issued synchronously on subscribe. Signed in: the
-   *  token is resolved once and `authed$` runs with it (no raw fallback); a null token is signed out. */
-  private withAuth$<T>(
-    anonymous$: () => Observable<T>,
-    authed$: (token: string) => Observable<T>,
-  ): Observable<T> {
-    if (!this.auth.isSignedIn()) return anonymous$();
-    return from(this.auth.getToken()).pipe(
-      switchMap((token) =>
-        token
-          ? authed$(token).pipe(
-              catchError((err) =>
-                TOKEN_REJECTED_STATUSES.includes(err?.status) ? anonymous$() : throwError(() => err),
-              ),
-            )
-          : anonymous$(),
-      ),
-    );
-  }
-
-  /** API-first with a raw fallback on the API's rate-limit (403); signed in, authenticated with no fallback. */
+  /** API-first with the raw host as the fallback when the API still answers forbidden (its anonymous rate limit). */
   private network$<T>(
     ref: RepoRef,
     file: string,
     hash: string | null,
     bust: boolean,
   ): Observable<T> {
-    const url = this.apiUrl(ref, file, hash, bust);
-    return this.withAuth$<T>(
-      () =>
-        this.http
-          .get<T>(url, { headers: this.apiHeaders(null), responseType: 'json' })
-          .pipe(
-            catchError((err) =>
-              err?.status === RATE_LIMIT_STATUS
-                ? this.http.get<T>(this.rawUrl(ref, file), { responseType: 'json' })
-                : throwError(() => err),
-            ),
-          ),
-      (token) => this.http.get<T>(url, { headers: this.apiHeaders(token), responseType: 'json' }),
+    return this.read.get<T>(this.apiUrl(ref, file, hash, bust), API_READ).pipe(
+      switchMap((read) =>
+        read.kind === 'forbidden'
+          ? this.http.get<T>(this.rawUrl(ref, file), { responseType: 'json' })
+          : bodyOrThrow$(read),
+      ),
     );
   }
 
@@ -261,28 +233,23 @@ export class GitHubFileService {
   /** The entries of a repo directory; `[]` on a 404 or a body that is not a listing. No raw
    *  fallback (raw.githubusercontent cannot list a directory) and no manifest path. */
   listDir$(ref: RepoRef, dir: string): Observable<readonly DirEntry[]> {
-    const url = this.apiUrl(ref, dir, null, true);
-    const list$ = (token: string | null): Observable<readonly DirEntry[]> =>
-      this.http.get<unknown>(url, { headers: this.apiHeaders(token), responseType: 'json' }).pipe(
-        map((body) => (Array.isArray(body) ? body.filter(isDirEntry) : [])),
-        catchError((err) => (err?.status === NOT_FOUND_STATUS ? of([]) : throwError(() => err))),
-      );
-    return this.withAuth$(() => list$(null), list$);
+    return this.read.get<unknown>(this.apiUrl(ref, dir, null, true), API_READ).pipe(
+      switchMap((read) =>
+        read.kind === 'not-found'
+          ? of<readonly DirEntry[]>([])
+          : bodyOrThrow$(read).pipe(map((body) => (Array.isArray(body) ? body.filter(isDirEntry) : []))),
+      ),
+    );
   }
 
-  /** A text file's body (not JSON), API-first with a raw fallback on a 403 (signed out only). */
+  /** A text file's body (not JSON), API-first with a raw fallback while the API answers forbidden. */
   fetchText$(ref: RepoRef, file: string): Observable<string> {
-    const url = this.apiUrl(ref, file, null, true);
-    return this.withAuth$<string>(
-      () =>
-        this.http.get(url, { headers: this.apiHeaders(null), responseType: 'text' }).pipe(
-          catchError((err) =>
-            err?.status === RATE_LIMIT_STATUS
-              ? this.http.get(this.rawUrl(ref, file), { responseType: 'text' })
-              : throwError(() => err),
-          ),
-        ),
-      (token) => this.http.get(url, { headers: this.apiHeaders(token), responseType: 'text' }),
+    return this.read.get<string>(this.apiUrl(ref, file, null, true), { ...API_READ, responseType: 'text' }).pipe(
+      switchMap((read) =>
+        read.kind === 'forbidden'
+          ? this.http.get(this.rawUrl(ref, file), { responseType: 'text' })
+          : bodyOrThrow$(read),
+      ),
     );
   }
 

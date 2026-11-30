@@ -171,10 +171,9 @@ function makeSummary(): ProgressSummary {
 // HTTP: loadSummary/loadDetails/refresh are spies that never populate `details` or change
 // `detailsStatus`, so the Problems tab's idle branch (and its manual "Explore problems"
 // button) stays visible throughout unless a test explicitly flips the stub's signals.
-// parseRepo is a pure method (it never touches the HttpClient the service is constructed
-// with), so a real instance built with a throwaway HttpClient is safe to call just for that
-// method — the stub below delegates to it instead of reimplementing its parsing rule.
-const realProgressService = new ProgressService({} as never, {} as never, {} as never);
+// parseRepo is a pure method (it never touches `this`), so the stub below calls the real
+// prototype method instead of reimplementing its parsing rule (a real instance needs an
+// injection context for its effect).
 
 function makeProgressServiceStub() {
   return {
@@ -188,6 +187,7 @@ function makeProgressServiceStub() {
     provisional: signal<ReadonlySet<number>>(new Set()),
     refused: signal<ReadonlyMap<number, string>>(new Map()),
     hasSavedToday: signal(false),
+    pendingStatus: signal('ready'),
     refreshError: signal<string | null>(null),
 
     detailsStatus: signal<'idle' | 'loading' | 'ready' | 'error'>('idle'),
@@ -206,7 +206,7 @@ function makeProgressServiceStub() {
     // HttpClient it's constructed with) rather than reimplementing its parsing rule here, so
     // the repo-picker tests exercise the actual validation the component calls, not a copy
     // of it that could drift out of sync.
-    parseRepo: (raw: string | null | undefined) => realProgressService.parseRepo(raw),
+    parseRepo: (raw: string | null | undefined) => ProgressService.prototype.parseRepo.call(null, raw),
   };
 }
 

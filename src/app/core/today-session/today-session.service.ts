@@ -63,7 +63,8 @@ export class TodaySessionService {
     const slug = this.auth.resolveRepo(null);
     const ref = this.progress.repoRef();
     if (!slug || !ref || `${ref.owner}/${ref.repo}` !== slug) return undefined;
-    return this.progress.data()?.schedule?.days.find((day) => day.date === this.clock.today());
+    const week = this.progress.currentWeek();
+    return week.kind === 'ready' ? week.week.days.find((day) => day.date === this.clock.today()) : undefined;
   });
 
   constructor() {

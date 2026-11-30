@@ -1,11 +1,12 @@
 import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { Injectable, InjectionToken, inject } from '@angular/core';
-import { Observable, catchError, firstValueFrom, from, map, of, switchMap, tap, throwError } from 'rxjs';
+import { Observable, firstValueFrom, map, of, tap } from 'rxjs';
 
 import { AuthService } from '../auth/auth.service';
 import { WORKER_API_URL } from '../data/site-links';
+import { GithubRead, GithubReadService } from '../github/github-read';
 import { RepoRef } from '../services/github-file.service';
-import { EngineStatus, NO_ENGINE_RUN, engineStatus, engineStep } from './engine-status';
+import { ENGINE_STATUS_UNKNOWN, EngineStatus, NO_ENGINE_RUN, engineStatus, engineStep } from './engine-status';
 import { EngineUpdate, EngineVersions, engineUpdate, engineVersions } from './engine-update';
 
 export type BuildResult = 'dispatched' | 'refused' | 'no-config' | 'failed';
@@ -27,9 +28,6 @@ const UPDATE_ROUTE = 'engine/update';
 const APPROVE_ROUTE = 'engine/approve-week';
 const HTTP_FORBIDDEN = 403;
 const HTTP_CONFLICT = 409;
-const HTTP_UNAUTHORIZED = 401;
-// A stale or revoked user token must not hide a public repo's runs; a private repo still 404s anonymously.
-const TOKEN_REJECTED_STATUSES: readonly number[] = [HTTP_UNAUTHORIZED, HTTP_FORBIDDEN];
 // Defeats the browser's 60 s HTTP cache on the Actions API, so a poll never reads a pre-dispatch run.
 const BUST_PARAM = '_';
 const REFUSED_CODE = 'integration-refused';
@@ -42,6 +40,13 @@ interface CachedStatus {
 
 function slugOf(ref: RepoRef): string {
   return `${ref.owner}/${ref.repo}`.toLowerCase();
+}
+
+/** A read's status; only an answered read is cached. A 404 is no run (the private repo answers an anonymous read so); any other miss is unknown. */
+function statusOfRead(read: GithubRead<unknown>): { readonly status: EngineStatus; readonly isCacheable: boolean } {
+  if (read.kind === 'ok') return { status: engineStatus(read.body), isCacheable: true };
+  if (read.kind === 'not-found') return { status: NO_ENGINE_RUN, isCacheable: false };
+  return { status: ENGINE_STATUS_UNKNOWN, isCacheable: false };
 }
 
 function buildFailure(err: unknown): BuildResult {
@@ -57,6 +62,7 @@ function buildFailure(err: unknown): BuildResult {
 export class EngineService {
   private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthService);
+  private readonly read = inject(GithubReadService);
   private cache: ReadonlyMap<string, CachedStatus> = new Map();
 
   /** The newest run's status; a read inside the TTL is served from memory unless `bust`. */
@@ -67,41 +73,22 @@ export class EngineService {
       return of(hit.status);
     }
     const bustParam = bust ? `&${BUST_PARAM}=${Date.now()}` : '';
-    return this.get$(`${RUNS_URL_BASE}${ref.owner}/${ref.repo}${RUNS_URL_TAIL}${bustParam}`).pipe(
-      map(engineStatus),
-      tap((status) => {
-        this.cache = new Map(this.cache).set(slug, { at: Date.now(), status });
+    return this.read.get<unknown>(`${RUNS_URL_BASE}${ref.owner}/${ref.repo}${RUNS_URL_TAIL}${bustParam}`).pipe(
+      map(statusOfRead),
+      tap(({ status, isCacheable }) => {
+        if (isCacheable) this.cache = new Map(this.cache).set(slug, { at: Date.now(), status });
       }),
-      catchError(() => of(NO_ENGINE_RUN)),
+      map(({ status }) => status),
     );
   }
 
   /** The name of the run's in-progress step; null when none or on any failure. Never cached. */
   step$(ref: RepoRef, runId: number): Observable<string | null> {
-    return this.get$(
-      `${RUNS_URL_BASE}${ref.owner}/${ref.repo}${JOBS_URL_MIDDLE}${runId}${JOBS_URL_TAIL}?${BUST_PARAM}=${Date.now()}`,
-    ).pipe(
-      map(engineStep),
-      catchError(() => of(null)),
-    );
-  }
-
-  /** GETs `url` with the user's token when signed in; signed out, or after a 401/403 token rejection, anonymously.
-   *  The owner's repo is private, so an anonymous Actions read answers 404. */
-  private get$(url: string): Observable<unknown> {
-    const anonymous$ = (): Observable<unknown> => this.http.get<unknown>(url);
-    if (!this.auth.isSignedIn()) return anonymous$();
-    return from(this.auth.getToken()).pipe(
-      switchMap((token) =>
-        token === null
-          ? anonymous$()
-          : this.http.get<unknown>(url, { headers: new HttpHeaders({ Authorization: `Bearer ${token}` }) }).pipe(
-              catchError((err) =>
-                TOKEN_REJECTED_STATUSES.includes(err?.status) ? anonymous$() : throwError(() => err),
-              ),
-            ),
-      ),
-    );
+    return this.read
+      .get<unknown>(
+        `${RUNS_URL_BASE}${ref.owner}/${ref.repo}${JOBS_URL_MIDDLE}${runId}${JOBS_URL_TAIL}?${BUST_PARAM}=${Date.now()}`,
+      )
+      .pipe(map((read) => (read.kind === 'ok' ? engineStep(read.body) : null)));
   }
 
   /** Dispatches the weekly build; with `rebuildWeek` (a Monday) it discards and rebuilds that draft week. */
