@@ -1,6 +1,6 @@
 {
   ".claude/hooks/brief_gate.py": {
-    "sha256": "a94c22a7295bd67217ad3fe44559b28bba4b98db79b0ef62a2927b6a8e8774fc",
+    "sha256": "2d587414a85519ed3cd2b45a1eb5e25a0ca74aec984fce977c3a0d867a695071",
     "source": "~/.claude/hooks/brief_gate.py"
   },
   ".claude/hooks/role_gate.py": {

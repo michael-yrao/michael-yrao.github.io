@@ -37,6 +37,9 @@ With no model and a main-session caller, the rules below apply unchanged. Then:
 - team-lead prompt with a paste and no line `Lead because: width` or `Lead because: depth` (case-insensitive):
   DENY, citing the rule "Spawn rule: team leads are opt-in". Never fires for other subagent types.
 - `engineer-haiku` prompt with a paste and no `Tier test N:` line (N = 1..5, non-blank after the colon) for any of the five tier tests: DENY, naming the missing numbers.
+- prompt with a paste and a test-count claim line (`N passed` / `N tests pass`, or `baseline` with a standalone
+  integer; a line marked `unverified` is exempt) and no pasted runner summary line (pytest `N passed ... in Xs`,
+  unittest `Ran N tests in Xs`, vitest `Tests N passed`): DENY, naming the line. Applies to every gated type.
 - prompt with a paste and none of the above: allowed, with a warn-only reminder of the rest of the brief checklist;
   when its Verify section holds a backticked command with no "unverified" mark and no ```output fence,
   the reminder gains one line (write-brief step 6); an engineer brief whose Verify section holds a
@@ -212,6 +215,22 @@ WARN_TEXT = (
 VERIFY_HEADING_PATTERN = re.compile(r"^(?:\d+\.\s*)?verif(?:y|ication)\b", re.IGNORECASE)
 HEADING_STRIP_CHARS = "#* \t"
 UNVERIFIED_PATTERN = re.compile(r"unverified", re.IGNORECASE)
+# A test-count claim: `16 passed`, `52 tests pass` (A), or `baseline` with a standalone integer on the line (B).
+COUNT_PASSED_PATTERN = re.compile(r"\b\d+\s+(?:(?:subtests?|tests?|specs?)\s+)?(?:passed|passing|pass)\b", re.IGNORECASE)
+BASELINE_WORD_PATTERN = re.compile(r"\bbaseline\b", re.IGNORECASE)
+STANDALONE_INTEGER_PATTERN = re.compile(r"\b\d+\b")
+# A pasted runner summary: pytest `N passed ... in Xs`, unittest `Ran N tests in Xs`, vitest/jest `Tests N passed`.
+RUNNER_SUMMARY_PATTERNS = (
+    re.compile(r"\b\d+ (?:passed|failed)\b.*\bin \d+(?:\.\d+)?s\b"),
+    re.compile(r"^\s*Ran \d+ tests? in [\d.]+s"),
+    re.compile(r"^\s*Tests:?\s+\d+ (?:passed|failed)"),
+)
+COUNT_DENY_REASON = (
+    "Brief gate: ~/.claude/rules/execution-workflow.md \"Briefs carry pasted state\": this brief states a test "
+    "count (`{line}`) but pastes no runner summary line. Run the suite and paste its summary line (pytest "
+    "`N passed in Xs`, unittest `Ran N tests`, vitest `Tests N passed`), or mark the claim "
+    "*(expected, unverified)*."
+)
 OUTPUT_FENCE_PATTERN = re.compile(r"^\s*```output\b")
 INLINE_CODE_MARKER = "`"
 HEADING_PREFIX = "#"
@@ -339,6 +358,26 @@ def has_unmarked_verify_command(prompt: str) -> bool:
     return any(_is_unmarked_verify_command(s) for s in _verify_sections(prompt.splitlines()))
 
 
+def _is_count_claim(line: str) -> bool:
+    if UNVERIFIED_PATTERN.search(line):
+        return False
+    if COUNT_PASSED_PATTERN.search(line):
+        return True
+    return bool(BASELINE_WORD_PATTERN.search(line) and STANDALONE_INTEGER_PATTERN.search(line))
+
+
+def _is_runner_summary(line: str) -> bool:
+    return any(pattern.search(line) for pattern in RUNNER_SUMMARY_PATTERNS)
+
+
+def unbacked_count_claim(prompt: str) -> str | None:
+    """The first test-count claim line when the prompt pastes no runner summary line, else None."""
+    lines = prompt.splitlines()
+    if any(_is_runner_summary(line) for line in lines):
+        return None
+    return next((line.strip() for line in lines if _is_count_claim(line)), None)
+
+
 def _inline_code_spans(prompt: str) -> list[str]:
     """Single-line backtick spans with no `<word>` placeholder, outside ``` fences, inside a Verify section, in brief order, each once."""
     spans: list[str] = []
@@ -447,6 +486,8 @@ def decide(
         return Decision("deny", SAME_ENGINEER_DENY_REASON)
     if subagent_type == "engineer-haiku" and (missing := missing_tier_tests(text)):
         return Decision("deny", TIER_DENY_REASON.format(missing=", ".join(missing)))
+    if (count_line := unbacked_count_claim(text)) is not None:
+        return Decision("deny", COUNT_DENY_REASON.format(line=count_line))
     return Decision("warn", "".join(_warn_parts(subagent_type, text)))
 
 
