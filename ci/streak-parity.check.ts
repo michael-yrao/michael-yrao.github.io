@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 import { liveStreak } from '../src/app/features/progress/live-streak';
-import { countOnSchedule } from '../src/app/features/progress/progress-page/progress-derivations';
-import { OnSchedule, ProblemProgress, Streak } from '../src/app/core/models/progress.model';
+import { Streak } from '../src/app/core/models/progress.model';
 
 const PARITY_JSON_ENV_VAR = 'STREAK_PARITY_JSON';
 const SUPPORTED_SCHEMA_VERSION = 1;
@@ -15,17 +14,11 @@ interface StreakCase {
   atT2: Streak;
 }
 
-interface OnScheduleCase {
-  name: string;
-  today: string;
-  rows: { due: string | null }[];
-  expected: OnSchedule;
-}
-
+/** The producer may still ship `onSchedule` cases (older engines); the site no longer reads a
+ *  baked on-schedule count, so only the streak cases are checked. */
 interface ParityFixture {
   schemaVersion: number;
   streak: StreakCase[];
-  onSchedule: OnScheduleCase[];
 }
 
 /** Reads and validates the fixture the env var points at, or throws a message naming what's wrong. */
@@ -49,11 +42,6 @@ function loadFixture(path: string | undefined): ParityFixture {
   return fixture;
 }
 
-/** The minimal row `countOnSchedule` reads: only `nextReview` matters. */
-function rowWithDue(due: string | null): ProblemProgress {
-  return { nextReview: due } as unknown as ProblemProgress;
-}
-
 function streakFields(s: Streak) {
   return {
     current: s.current,
@@ -68,12 +56,5 @@ const fixture = loadFixture(process.env[PARITY_JSON_ENV_VAR]);
 describe('liveStreak matches gamify.py compute_streak', () => {
   it.each(fixture.streak.map((c) => [c.name, c] as const))('%s', (_name, c) => {
     expect(streakFields(liveStreak(c.atT1, c.t2))).toEqual(streakFields(c.atT2));
-  });
-});
-
-describe('countOnSchedule matches gamify.py on_schedule', () => {
-  it.each(fixture.onSchedule.map((c) => [c.name, c] as const))('%s', (_name, c) => {
-    const result = countOnSchedule(c.rows.map((r) => rowWithDue(r.due)), c.today);
-    expect(result).toEqual(c.expected);
   });
 });
