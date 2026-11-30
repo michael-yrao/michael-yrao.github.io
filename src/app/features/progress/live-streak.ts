@@ -22,7 +22,7 @@ function trailingMisses(lastStudyDay: string, todayISO: string): string[] {
  *  the gap). The misses are the same either way: the days strictly before today. */
 export function liveStreak(streak: Streak, todayISO: string, hasSavedToday = false): Streak {
   const { freezes: bank, lastStudyDay } = streak;
-  if (bank === undefined || lastStudyDay === null) return streak;
+  if (bank === undefined || lastStudyDay == null) return streak;
 
   const trailing = trailingMisses(lastStudyDay, todayISO);
   // Generated frozenDays may already hold trailing dates up to the generation day; keep only
@@ -31,7 +31,7 @@ export function liveStreak(streak: Streak, todayISO: string, hasSavedToday = fal
   const isLive = trailing.length <= bank;
   const todayAdds = hasSavedToday && lastStudyDay < todayISO ? TODAY_STUDY_DAY : 0;
 
-  const current = (isLive ? streak.current : 0) + todayAdds;
+  const current = (isLive ? (streak.run ?? streak.current) : 0) + todayAdds;
 
   return {
     ...streak,

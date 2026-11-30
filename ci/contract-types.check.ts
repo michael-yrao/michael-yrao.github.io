@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
-import { DriftEntry, DriftKind, schemaFieldDrift, SchemaObjectNode, TsField } from './schema-field-drift';
+import { combineSchemaNodes, DriftEntry, DriftKind, schemaFieldDrift, SchemaObjectNode } from './schema-field-drift';
 
 // Compares each cse-progress contract schema's object definitions with the hand-written TS
 // interfaces that mirror them, field by field (name and required/optional). Only
@@ -15,6 +15,8 @@ const MODELS_DIR = fileURLToPath(new URL('../src/app/core/models', import.meta.u
 const TOP_LEVEL_POINTER = '#';
 const REF_KEY = '$ref';
 const DEFINITIONS_PREFIX = '#/definitions/';
+const PROGRESS_SCHEMA_ENV = 'PROGRESS_SCHEMA_JSON';
+const DEMO_PROGRESS_SCHEMA_ENV = 'DEMO_PROGRESS_SCHEMA_JSON';
 
 interface ContractMirror {
   readonly schemaEnvVar: string;
@@ -26,7 +28,8 @@ interface ContractMirror {
 /** Schema definition (env var + JSON pointer) to the TS interface that mirrors it. */
 const MIRRORS: readonly ContractMirror[] = [
   { schemaEnvVar: 'PROGRESS_SCHEMA_JSON', pointer: '#', modelFile: 'progress.model.ts', interfaceName: 'ProgressData' },
-  { schemaEnvVar: 'PROGRESS_SCHEMA_JSON', pointer: '#/definitions/summary', modelFile: 'progress.model.ts', interfaceName: 'ProgressSummary' },
+  { schemaEnvVar: 'PROGRESS_SCHEMA_JSON', pointer: '#/properties/streak', modelFile: 'progress.model.ts', interfaceName: 'Streak' },
+  { schemaEnvVar: 'PROGRESS_SCHEMA_JSON', pointer: '#/definitions/summary',modelFile: 'progress.model.ts', interfaceName: 'ProgressSummary' },
   { schemaEnvVar: 'PROGRESS_SCHEMA_JSON', pointer: '#/definitions/problem', modelFile: 'progress.model.ts', interfaceName: 'ProblemProgress' },
   { schemaEnvVar: 'PROGRESS_SCHEMA_JSON', pointer: '#/definitions/technique', modelFile: 'progress.model.ts', interfaceName: 'Technique' },
   { schemaEnvVar: 'PROGRESS_SCHEMA_JSON', pointer: '#/definitions/probe', modelFile: 'progress.model.ts', interfaceName: 'Probe' },
@@ -144,12 +147,34 @@ interface MirrorResult {
   readonly drift: readonly DriftEntry[];
 }
 
+let hasNotedMissingDemo = false;
+
+/** The demo producer's schema path, or undefined (with one note) when the fetch did not provide it. */
+function demoSchemaPath(): string | undefined {
+  const path = process.env[DEMO_PROGRESS_SCHEMA_ENV];
+  if (!path && !hasNotedMissingDemo) {
+    hasNotedMissingDemo = true;
+    console.info(`NOTE ${DEMO_PROGRESS_SCHEMA_ENV} is not set — progress mirrors are checked against the content schema alone.`);
+  }
+  return path;
+}
+
+/** The node a mirror is checked against: the content producer's, combined with the demo producer's
+ *  for a progress-schema row. */
+function effectiveSchemaNode(mirror: ContractMirror): SchemaObjectNode {
+  const contentNode = resolvePointer(readSchema(mirror.schemaEnvVar), mirror.pointer) as SchemaObjectNode;
+  if (mirror.schemaEnvVar !== PROGRESS_SCHEMA_ENV) return contentNode;
+  const demoPath = demoSchemaPath();
+  if (!demoPath) return contentNode;
+  const demoNode = resolvePointer(readSchema(DEMO_PROGRESS_SCHEMA_ENV), mirror.pointer) as SchemaObjectNode;
+  return combineSchemaNodes(contentNode, demoNode);
+}
+
 function compareMirror(mirror: ContractMirror): MirrorResult {
-  const schema = resolvePointer(readSchema(mirror.schemaEnvVar), mirror.pointer);
   const fields = interfaceFields(readModel(mirror.modelFile), mirror.interfaceName);
   return {
     contract: `${mirror.schemaEnvVar} ${mirror.pointer} -> ${mirror.interfaceName}`,
-    drift: schemaFieldDrift(schema as SchemaObjectNode, fields),
+    drift: schemaFieldDrift(effectiveSchemaNode(mirror), fields),
   };
 }
 

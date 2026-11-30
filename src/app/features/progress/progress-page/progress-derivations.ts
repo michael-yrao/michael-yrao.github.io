@@ -34,14 +34,7 @@ export function comfortForPipelineKey(key: string): Comfort | null {
   return PIPELINE_COMFORT[key] ?? null;
 }
 
-/** Shared tail of the Refresh button's title and aria-label — the freshness line, minus the
- *  leading word each caller supplies ("Data " for the title; "Refresh — data " for the
- *  aria-label, which overrides visible text so it must still say "Refresh"). */
-export function asOfLine(generatedAt: string | undefined): string {
-  return `as of ${generatedAt ?? MISSING_GENERATED_AT} · pull the latest from GitHub`;
-}
-
-/** The always-visible freshness label — same fallback, no "pull the latest…" tail. */
+/** The always-visible freshness label. */
 export function generatedAtLabel(generatedAt: string | undefined): string {
   return generatedAt ?? MISSING_GENERATED_AT;
 }

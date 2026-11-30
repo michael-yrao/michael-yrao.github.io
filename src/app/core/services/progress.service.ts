@@ -79,32 +79,15 @@ function isFreshRepo(err: { status?: number } | null, isForced: boolean): boolea
  *  cse-progress's `gamify.py::summary_of()`. Used when `progress-summary.json` 404s (an
  *  adopter on an older gamify.py that only emits progress.json, or the transient window
  *  before a repo regenerates) so the landing still renders off progress.json alone. */
-function summaryFromFull(full: ProgressData): ProgressSummary {
+export function summaryFromFull(full: ProgressData): ProgressSummary {
   const trophyCase = full.trophyCase;
   const graduated: TrophyGraduateSummary[] = (trophyCase?.graduated ?? []).map((p) => ({
     lcNumber: p.lcNumber,
     title: p.title,
     difficulty: p.difficulty,
   }));
-  return {
-    schemaVersion: full.schemaVersion,
-    generatedAt: full.generatedAt,
-    totals: full.totals,
-    pipeline: full.pipeline,
-    difficulty: full.difficulty,
-    streak: full.streak,
-    coverage: full.coverage,
-    onSchedule: full.onSchedule,
-    trophyCase: { graduated, retired: trophyCase?.retired ?? [] },
-    techniques: full.techniques,
-    studyDays: full.studyDays,
-    schedule: full.schedule,
-    effortCeiling: full.effortCeiling,
-    effortFloor: full.effortFloor,
-    probes: full.probes,
-    warnings: full.warnings,
-    workload: full.workload,
-  };
+  const { problems: _problems, trophyCase: _trophyCase, ...rest } = full;
+  return { ...rest, trophyCase: { graduated, retired: trophyCase?.retired ?? [] } };
 }
 
 /**
@@ -200,6 +183,11 @@ export class ProgressService {
     this.refused = pendingAttempts.refused;
     this.hasSavedToday = pendingAttempts.hasSavedToday;
     this.pendingStatus = pendingAttempts.status;
+    // The contract's rollover hour, when the summary carries one, drives the session clock.
+    effect(() => {
+      const hour = this.data()?.sessionRolloverHour;
+      if (hour !== undefined) untracked(() => clock.rolloverHour.set(hour));
+    });
     // The store's one history request: the summary alone cannot answer for the current week.
     effect(() => {
       if (this.status() !== 'ready' || this.currentWeek().kind !== 'loading') return;

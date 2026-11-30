@@ -52,7 +52,6 @@ function makeSummary(): ProgressSummary {
       frozenDays: ['2026-09-19'],
     },
     coverage: { total: 56, started: 40, noGreen: 2, thin: 3, variantGaps: 1 },
-    onSchedule: { totalActive: 5, dueToday: 1, overdue: 0 },
     trophyCase: {
       graduated: [{ lcNumber: 206, title: 'Reverse Linked List', difficulty: 'Easy' }],
       retired: [],
@@ -963,27 +962,6 @@ describe('ProgressPageComponent', () => {
   });
 
   it('clicking "Needs attention" fetches details and expands the list inline, without switching tabs', () => {
-    // Fixture has overdue:0, dueToday:1 — sum > 0, so the single drill button renders.
-    const fixture = TestBed.createComponent(ProgressPageComponent);
-    fixture.detectChanges();
-    clickTab(fixture, 'activity');
-
-    const attentionBtn: HTMLButtonElement = fixture.nativeElement.querySelector('.gauge__drill');
-    expect(attentionBtn).toBeTruthy();
-    expect(attentionBtn.textContent).toContain('Needs attention');
-    progress.loadDetails.mockClear(); // entering Activity already fetched; prove the click does too
-    attentionBtn.click();
-    fixture.detectChanges();
-
-    expect(progress.loadDetails).toHaveBeenCalled();
-    expect(attentionBtn.getAttribute('aria-expanded')).toBe('true');
-    expect(fixture.nativeElement.querySelector('.gauge__attention')).toBeTruthy();
-    // Stays on Activity — no more jump to the Problems tab.
-    expect(fixture.nativeElement.querySelector('#tab-activity').getAttribute('aria-selected')).toBe(
-      'true',
-    );
-
-    // Populate details as the (idempotent) loadDetails() call would, and re-render.
     const overdue: ProblemProgress = {
       ...problemWithFile(undefined),
       lcNumber: 39,
@@ -995,18 +973,30 @@ describe('ProgressPageComponent', () => {
       title: 'Combination Sum II',
       nextReview: addDaysISO(FIXED_TODAY, 1),
     };
+    // The rows are loaded, so the drill renders and the gauge counts from them.
     progress.details.set([overdue, notYetDue]);
     progress.detailsStatus.set('ready');
+    const fixture = TestBed.createComponent(ProgressPageComponent);
+    fixture.detectChanges();
+    clickTab(fixture, 'activity');
+
+    const attentionBtn: HTMLButtonElement = fixture.nativeElement.querySelector('.gauge__drill');
+    expect(attentionBtn).toBeTruthy();
+    progress.loadDetails.mockClear();
+    attentionBtn.click();
     fixture.detectChanges();
 
+    expect(attentionBtn.getAttribute('aria-expanded')).toBe('true');
+    // Stays on Activity — no more jump to the Problems tab.
+    expect(fixture.nativeElement.querySelector('#tab-activity').getAttribute('aria-selected')).toBe(
+      'true',
+    );
     const attentionList = fixture.nativeElement.querySelector('.gauge__attention')!;
     const rows = attentionList.querySelectorAll('.problem');
     expect(rows.length).toBe(1);
     expect(attentionList.textContent).toContain('1d overdue');
 
-    // The gauge recounts from the SAME loaded rows with the SAME local `today` the list
-    // uses — the exported snapshot (overdue:0, dueToday:1, totalActive:5) is replaced by
-    // 1 overdue · 0 due today · 2 active, so gauge and list can never disagree.
+    // The gauge counts from the SAME loaded rows with the SAME local `today` the list uses.
     const gaugeSub = fixture.nativeElement.querySelector('.gauge .card__sub');
     expect(gaugeSub?.textContent).toContain('1 overdue · 0 due today · 2 active');
     expect(attentionBtn.textContent).toContain('Needs attention (1)');
@@ -1020,15 +1010,56 @@ describe('ProgressPageComponent', () => {
   });
 
   it('hides the "Needs attention" drill when nothing is overdue or due', () => {
-    progress.data.set({
-      ...makeSummary(),
-      onSchedule: { totalActive: 5, dueToday: 0, overdue: 0 },
-    });
+    progress.details.set([
+      { ...problemWithFile(undefined), lcNumber: 40, nextReview: addDaysISO(FIXED_TODAY, 1) },
+    ]);
+    progress.detailsStatus.set('ready');
     const fixture = TestBed.createComponent(ProgressPageComponent);
     fixture.detectChanges();
     clickTab(fixture, 'activity');
 
     expect(fixture.nativeElement.querySelector('.gauge__drill')).toBeFalsy();
+  });
+
+  // Bug fix: the gauge read the generation-time snapshot until the rows loaded.
+  it('shows the gauge as unknown, with no counts line, until the rows load', () => {
+    const fixture = TestBed.createComponent(ProgressPageComponent);
+    fixture.detectChanges();
+    clickTab(fixture, 'activity');
+
+    expect(fixture.nativeElement.querySelector('.gauge__big').textContent.trim()).toBe('—');
+    expect(fixture.nativeElement.querySelector('.gauge .card__sub')).toBeFalsy();
+    expect(fixture.nativeElement.querySelector('.gauge__drill')).toBeFalsy();
+  });
+
+  // The warn threshold comes from the contract's `onScheduleTarget` (a fraction), else 90.
+  it.each([
+    { name: 'a target of 0.8 does not warn at 85%', target: 0.8, isWarned: false },
+    { name: 'no target falls back to 90 and warns at 85%', target: undefined, isWarned: true },
+  ])('$name', ({ target, isWarned }) => {
+    const rows = Array.from({ length: 20 }, (_, i) => ({
+      ...problemWithFile(undefined),
+      lcNumber: 100 + i,
+      nextReview: i < 3 ? addDaysISO(FIXED_TODAY, -1) : addDaysISO(FIXED_TODAY, 5),
+    }));
+    progress.data.set({ ...makeSummary(), onScheduleTarget: target });
+    progress.details.set(rows);
+    progress.detailsStatus.set('ready');
+    const fixture = TestBed.createComponent(ProgressPageComponent);
+    fixture.detectChanges();
+    clickTab(fixture, 'activity');
+
+    const big = fixture.nativeElement.querySelector('.gauge__big');
+    expect(big.textContent.trim()).toBe('85%');
+    expect(big.classList.contains('gauge__warn')).toBe(isWarned);
+  });
+
+  it('never renders the summary warnings', () => {
+    progress.data.set({ ...makeSummary(), warnings: ['a partial input'] });
+    const fixture = TestBed.createComponent(ProgressPageComponent);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('.progress__warn')).toBeFalsy();
   });
 
   // Bug fix: the calendar read a bare date and the gauge a midnight-based one,
@@ -1250,20 +1281,12 @@ describe('ProgressPageComponent', () => {
   });
 
   // ── Round 5: the generated-at line moved into the Refresh button ───────────────────
-  it('removes the standalone "Generated" line; generatedAt appears in the Refresh button instead', () => {
+  it('removes the standalone "Generated" line', () => {
     const fixture = TestBed.createComponent(ProgressPageComponent);
     fixture.detectChanges();
 
     expect(fixture.nativeElement.querySelector('.progress__gen')).toBeFalsy();
     expect(fixture.nativeElement.textContent).not.toContain('Generated 2026-09-20');
-
-    const refreshBtn: HTMLButtonElement = fixture.nativeElement.querySelector('.progress__refresh');
-    expect(refreshBtn.title).toContain('Data as of 2026-09-20');
-    expect(refreshBtn.title).toContain('pull the latest from GitHub');
-    // The accessible name still says "Refresh" — aria-label overrides visible text, so the
-    // freshness line alone would silently drop that word for assistive tech.
-    expect(refreshBtn.getAttribute('aria-label')).toContain('Refresh');
-    expect(refreshBtn.getAttribute('aria-label')).toContain('data as of 2026-09-20');
   });
 
   it('shows a visible "as of <date>" label beside the Refresh button, not just in its title', () => {

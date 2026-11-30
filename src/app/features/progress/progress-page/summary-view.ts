@@ -5,13 +5,17 @@ import { OnSchedule, ProblemProgress, ProgressSummary } from '../../../core/mode
 import { SegmentedBarSegment } from '../segmented-bar/segmented-bar.component';
 import { groupRoadmapLevels } from '../roadmap-coverage/roadmap-levels';
 import {
-  asOfLine,
   countOnSchedule,
   difficultySegments,
   generatedAtLabel,
   onSchedulePct,
   pipelineSegments,
 } from './progress-derivations';
+
+const REFRESH_LABEL = 'Refresh';
+// Used when the contract carries no `onScheduleTarget`; matches cse.config.yml's 0.9 today.
+const ON_SCHEDULE_FALLBACK_TARGET_PCT = 90;
+const PERCENT = 100;
 
 export class SummaryView {
   // Pipeline as ordered segments for the shared segmented bar — each a drill into the Problems
@@ -28,27 +32,31 @@ export class SummaryView {
     return diff ? difficultySegments(diff) : [];
   });
 
-  // Refresh button's title/aria-label — hoisted so the OnPush button doesn't re-read
-  // `data()?.generatedAt` inline on every CD pass; they only recompute when `data()` changes.
-  readonly refreshTitle = computed(() => `Data ${asOfLine(this.data()?.generatedAt)}`);
-  readonly refreshAriaLabel = computed(() => `Refresh — data ${asOfLine(this.data()?.generatedAt)}`);
+  // Refresh button's title/aria-label: the control's name only; freshness is the visible label.
+  readonly refreshTitle = computed(() => REFRESH_LABEL);
+  readonly refreshAriaLabel = computed(() => REFRESH_LABEL);
 
   // The always-visible counterpart to the Refresh button's hover-only freshness line.
   readonly generatedAtLabel = computed(() => generatedAtLabel(this.data()?.generatedAt));
 
-  // The gauge's counts. The exported `onSchedule` is frozen at the exporter's session date
-  // (cse-progress keeps a past-midnight session on its START date), so viewed the next
-  // morning it can say "0 due today" while the inline attention list — filtered by the
-  // browser's own date — shows five. Once details are loaded the gauge recounts from the
-  // same rows the list uses, with the same `today`, so the two can never disagree; before
-  // that, the exported snapshot stands in.
+  // The gauge's counts come from the loaded rows, counted against the viewer's `today`, so the
+  // gauge and the attention list can never disagree. The exported snapshot is never read: until
+  // the rows load it is null (unknown) and the page shows `—`.
   readonly onScheduleView = computed<OnSchedule | null>(() => {
     const details = this.details();
-    if (!details) return this.data()?.onSchedule ?? null;
-    return countOnSchedule(details, this.today());
+    return details ? countOnSchedule(details, this.today()) : null;
   });
 
-  readonly onSchedulePct = computed(() => onSchedulePct(this.onScheduleView()));
+  readonly onSchedulePct = computed(() => {
+    const view = this.onScheduleView();
+    return view ? onSchedulePct(view) : null;
+  });
+
+  // Below this percent the gauge is warned: the contract's target (a fraction), else the fallback.
+  readonly onScheduleWarnBelowPct = computed(() => {
+    const target = this.data()?.onScheduleTarget;
+    return target === undefined ? ON_SCHEDULE_FALLBACK_TARGET_PCT : target * PERCENT;
+  });
 
   // Roadmap coverage: techniques counted per level (core / intermediate / advanced), each
   // with how many are started - see roadmap-levels.ts for the tier-to-level map.

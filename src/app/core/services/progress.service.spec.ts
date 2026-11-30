@@ -4,10 +4,11 @@ import { FIXED_TODAY, useFixedClock } from '../clock/testing';
 import { HttpClient } from '@angular/common/http';
 import { Observable, of, throwError } from 'rxjs';
 
-import { ProgressService, DEFAULT_REPO, DEFAULT_BRANCH } from './progress.service';
+import { ProgressService, DEFAULT_REPO, DEFAULT_BRANCH, summaryFromFull } from './progress.service';
 import { PendingAttemptsService } from './pending-attempts.service';
-import { ProgressData, Schedule } from '../models/progress.model';
-import { currentWeekStart } from '../utils/local-date';
+import { SessionClock } from '../clock/session-clock.service';
+import { ProgressData, ProgressSummary, Schedule } from '../models/progress.model';
+import { SMALL_HOURS_CUTOFF, currentWeekStart } from '../utils/local-date';
 import { MINIMAL_SUMMARY_BODY } from '../progress/progress-summary.fixture';
 
 // A recording HttpClient stub: captures every get() and returns a valid minimal contract,
@@ -91,6 +92,47 @@ describe('ProgressService', () => {
 
       expect(service.source()).toBeNull();
       expect(service.status()).toBe('error');
+    });
+  });
+
+  describe('summaryFromFull', () => {
+    const full = {
+      ...MINIMAL_SUMMARY_BODY,
+      generatedAt: '2026-11-30',
+      streak: { current: 0, run: 5, longest: 9, studyDays: 3 },
+      weeks: [{ weekOf: '2026-11-23', days: [] }],
+      weekStarts: ['2026-11-23'],
+      sessionRolloverHour: 4,
+      trophyCase: {
+        graduated: [{ lcNumber: 1, title: 'Two Sum', difficulty: 'Easy', timeline: ['x'] }],
+        retired: [],
+      },
+    } as unknown as ProgressData;
+
+    it('passes the new fields through, compacts the trophy case and drops problems', () => {
+      const summary = summaryFromFull(full) as unknown as Record<string, unknown>;
+      expect(summary['weeks']).toEqual((full as unknown as Record<string, unknown>)['weeks']);
+      expect(summary['weekStarts']).toEqual(['2026-11-23']);
+      expect(summary['sessionRolloverHour']).toBe(4);
+      expect((summary['streak'] as { run: number }).run).toBe(5);
+      expect(summary['problems']).toBeUndefined();
+      expect(summary['trophyCase']).toEqual({
+        graduated: [{ lcNumber: 1, title: 'Two Sum', difficulty: 'Easy' }],
+        retired: [],
+      });
+    });
+  });
+
+  describe('session rollover hour', () => {
+    const cases = [
+      { name: 'a summary carrying the hour sets the clock', hour: 4, expected: 4 },
+      { name: 'a summary without it keeps the default', hour: undefined, expected: SMALL_HOURS_CUTOFF },
+    ];
+
+    it.each(cases)('$name', ({ hour, expected }) => {
+      service.data.set({ ...MINIMAL_SUMMARY_BODY, sessionRolloverHour: hour } as unknown as ProgressSummary);
+      TestBed.tick();
+      expect(TestBed.inject(SessionClock).rolloverHour()).toBe(expected);
     });
   });
 

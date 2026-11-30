@@ -52,8 +52,10 @@ export interface Pipeline {
 
 export interface Streak {
   current: number;
+  /** Optional (a producer emits it later): the run length as a fact, not computed against "today". */
+  run?: number;
   longest: number;
-  lastStudyDay: string | null;
+  lastStudyDay?: string | null;
   studyDays: number;
   /** Freeze bank right after `lastStudyDay`. */
   freezes?: number;
@@ -330,6 +332,10 @@ export interface ProgressData {
   schedule?: Schedule | null;
   effortCeiling?: number;
   effortFloor?: number;
+  /** Optional (a producer emits it later): the hour the study session rolls over. */
+  sessionRolloverHour?: number;
+  /** Optional (a producer emits it later): the on-schedule target as a fraction (0.9 = 90%). */
+  onScheduleTarget?: number;
   probes?: Probes | null;
   warnings?: string[];
   /** The full, uncapped per-day effort-unit history — see `WorkloadDay`. Optional/additive:
@@ -380,6 +386,10 @@ export interface ProgressSummary {
    *  workload bar's Heavy (>= 0.9x ceiling) / Light (<= floor) / Moderate bands. */
   effortCeiling?: number;
   effortFloor?: number;
+  /** Optional (a producer emits it later): the hour the study session rolls over. */
+  sessionRolloverHour?: number;
+  /** Optional (a producer emits it later): the on-schedule target as a fraction (0.9 = 90%). */
+  onScheduleTarget?: number;
   /** The Probe log tally — backs the Recognition tab. Rides the summary (~1 row/week,
    *  small either way); null when no Probe log table was found. */
   probes?: Probes | null;

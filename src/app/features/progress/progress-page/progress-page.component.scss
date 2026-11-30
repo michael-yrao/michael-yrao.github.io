@@ -181,7 +181,6 @@ $toggle-hit-size: 28px;
 }
 
 .progress__msg { @extend %muted-sm; }
-.progress__warn { @extend %muted-sm; color: var(--color-medium); }
 
 .progress__error {
   @extend %card-surface;

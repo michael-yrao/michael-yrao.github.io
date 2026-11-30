@@ -149,6 +149,7 @@ export class ProgressPageComponent {
   readonly generatedAtLabel = this.summaryView.generatedAtLabel;
   readonly onScheduleView = this.summaryView.onScheduleView;
   readonly onSchedulePct = this.summaryView.onSchedulePct;
+  readonly onScheduleWarnBelowPct = this.summaryView.onScheduleWarnBelowPct;
   readonly roadmapLevels = this.summaryView.roadmapLevels;
 
   /** The technique the roadmap card's last tile click named; `at` lets the same tile be clicked

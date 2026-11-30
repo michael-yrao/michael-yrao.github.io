@@ -20,6 +20,18 @@ export interface DriftEntry {
   readonly isWarning: boolean;
 }
 
+/** Merges two producers' nodes for one contract into the node a consumer must satisfy: a property
+ *  either declares exists, a field is required only when both require it, and the node is closed
+ *  only when both are. */
+export function combineSchemaNodes(a: SchemaObjectNode, b: SchemaObjectNode): SchemaObjectNode {
+  const requiredInB = new Set(b.required ?? []);
+  return {
+    properties: { ...(a.properties ?? {}), ...(b.properties ?? {}) },
+    required: (a.required ?? []).filter((name) => requiredInB.has(name)),
+    additionalProperties: a.additionalProperties === false && b.additionalProperties === false ? false : true,
+  };
+}
+
 /** Compares one schema object node with the fields of the TS interface that mirrors it. */
 export function schemaFieldDrift(
   schemaObject: SchemaObjectNode,

@@ -415,12 +415,14 @@
                 />
               </div>
             }
-            @if (onScheduleView(); as os) {
-              <div class="card po-card gauge">
-                <h2>On schedule</h2>
-                <div class="gauge__big" [class.gauge__warn]="onSchedulePct() < 90">
-                  {{ onSchedulePct() }}%
-                </div>
+            @let os = onScheduleView();
+            @let pct = onSchedulePct();
+            <div class="card po-card gauge">
+              <h2>On schedule</h2>
+              <div class="gauge__big" [class.gauge__warn]="pct !== null && pct < onScheduleWarnBelowPct()">
+                {{ pct === null ? '—' : pct + '%' }}
+              </div>
+              @if (os) {
                 <p class="card__sub">
                   {{ os.overdue }} overdue · {{ os.dueToday }} due today · {{ os.totalActive }} active
                 </p>
@@ -456,8 +458,6 @@
                                 />
                               }
                             </div>
-                          } @else {
-                            <p class="card__sub">Nothing due as of today's data.</p>
                           }
                         }
                         @default {}
@@ -465,15 +465,9 @@
                     </div>
                   }
                 }
-              </div>
-            }
+              }
+            </div>
           </div>
-        }
-
-        @if (d.warnings?.length) {
-          <p class="progress__warn">
-            Some inputs were partial: {{ d.warnings?.join('; ') }}
-          </p>
         }
       }
     }
