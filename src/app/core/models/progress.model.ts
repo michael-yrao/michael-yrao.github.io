@@ -51,7 +51,8 @@ export interface Pipeline {
 }
 
 export interface Streak {
-  current: number;
+  /** Optional (cse-coach v0.13.0 dropped it from the required set): readers fall back to `run`, else 0. */
+  current?: number;
   /** Optional (a producer emits it later): the run length as a fact, not computed against "today". */
   run?: number;
   longest: number;
@@ -325,6 +326,10 @@ export interface ProgressData {
   streak: Streak;
   coverage: Coverage | null;
   onSchedule?: OnSchedule;
+  /** Optional: every week body the producer carries (same as on the summary). */
+  weeks?: Schedule[];
+  /** Optional: every week start that exists, so a gap week is known to be missing. */
+  weekStarts?: string[];
   trophyCase?: { graduated: ProblemProgress[]; retired: RetiredProblem[] };
   problems: ProblemProgress[];
   techniques?: Technique[];

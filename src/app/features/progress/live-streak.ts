@@ -7,6 +7,13 @@ const TODAY_NOT_OVER_DAYS = 1;
 // A saved-but-unfolded rep today is one more study day on the run.
 const TODAY_STUDY_DAY = 1;
 
+/** A streak whose `current` is resolved: the producer may omit it, the live streak never does. */
+export type LiveStreak = Streak & { current: number };
+
+function hasCurrent(streak: Streak): streak is LiveStreak {
+  return streak.current !== undefined;
+}
+
 /** The dates strictly between `lastStudyDay` and `todayISO`, oldest first. */
 function trailingMisses(lastStudyDay: string, todayISO: string): string[] {
   const count = Math.max(0, daysBetweenISO(lastStudyDay, todayISO) - TODAY_NOT_OVER_DAYS);
@@ -20,9 +27,11 @@ function trailingMisses(lastStudyDay: string, todayISO: string): string[] {
  *  `hasSavedToday`: a pending or provisional save today is a study day the summary has not
  *  folded yet, so it adds one to the run (or starts a run of 1 when the bank could not cover
  *  the gap). The misses are the same either way: the days strictly before today. */
-export function liveStreak(streak: Streak, todayISO: string, hasSavedToday = false): Streak {
+export function liveStreak(streak: Streak, todayISO: string, hasSavedToday = false): LiveStreak {
   const { freezes: bank, lastStudyDay } = streak;
-  if (bank === undefined || lastStudyDay == null) return streak;
+  if (bank === undefined || lastStudyDay == null) {
+    return hasCurrent(streak) ? streak : { ...streak, current: streak.run ?? 0 };
+  }
 
   const trailing = trailingMisses(lastStudyDay, todayISO);
   // Generated frozenDays may already hold trailing dates up to the generation day; keep only
@@ -31,7 +40,7 @@ export function liveStreak(streak: Streak, todayISO: string, hasSavedToday = fal
   const isLive = trailing.length <= bank;
   const todayAdds = hasSavedToday && lastStudyDay < todayISO ? TODAY_STUDY_DAY : 0;
 
-  const current = (isLive ? (streak.run ?? streak.current) : 0) + todayAdds;
+  const current = (isLive ? (streak.run ?? streak.current ?? 0) : 0) + todayAdds;
 
   return {
     ...streak,

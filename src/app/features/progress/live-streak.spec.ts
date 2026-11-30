@@ -28,6 +28,8 @@ describe('liveStreak', () => {
     // Bug fix: `current` is baked at generation time (here 0 for a break not yet reached);
     // the `run` fact is the length the viewer's bank still carries.
     ['run, not the baked current, starts the count', '2026-10-23', { run: 5, current: 0 }, 5, 2, ['2026-10-01']],
+    ['no current and no run counts as 0', '2026-10-23', { current: undefined }, 0, 2, ['2026-10-01']],
+    ['no current, run 4: run starts the count', '2026-10-23', { current: undefined, run: 4 }, 4, 2, ['2026-10-01']],
     ['a missing lastStudyDay passes through like null', '2026-10-26', { lastStudyDay: undefined }, 5, 2, ['2026-10-01']],
     ['three trailing misses break the streak', '2026-10-26', {}, 0, 0, ['2026-10-01']],
     [

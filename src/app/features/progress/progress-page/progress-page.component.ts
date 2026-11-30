@@ -20,8 +20,8 @@ import { fileUrl } from '../../../core/services/github-file.service';
 import { PracticeService } from '../../../core/services/practice.service';
 import { ProvisionalRepService } from '../../../core/services/provisional-rep.service';
 import { ComfortKey, comfortName } from '../../../core/models/comfort';
-import { ProblemProgress, ScheduleItem, Streak, Technique } from '../../../core/models/progress.model';
-import { liveStreak } from '../live-streak';
+import { ProblemProgress, ScheduleItem, Technique } from '../../../core/models/progress.model';
+import { LiveStreak, liveStreak } from '../live-streak';
 import { SessionClock } from '../../../core/clock/session-clock.service';
 import { DEMO_REPO_SLUG } from '../../../core/data/site-links';
 import { walkthroughRouteFor } from '../solution-link-mode';
@@ -82,7 +82,7 @@ export class ProgressPageComponent {
   readonly error = this.progress.error;
   readonly data = this.progress.data;
   /** The summary's streak re-spent against the viewer's own today — null until data loads. */
-  readonly liveStreakData = computed<Streak | null>(() => {
+  readonly liveStreakData = computed<LiveStreak | null>(() => {
     const streak = this.data()?.streak;
     return streak ? liveStreak(streak, this.clock.today(),this.progress.hasSavedToday()) : null;
   });
