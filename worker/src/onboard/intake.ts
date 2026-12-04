@@ -19,6 +19,7 @@ import {
   type HeaderMap,
   type RepoTarget,
 } from '../github/write-file';
+import { parsePriorProblems, PRIOR_PATH, priorYaml } from '../prior/prior';
 import { LEARNER_REPO } from './validate';
 
 export const INTAKE_PATH = '/onboard/intake';
@@ -35,6 +36,7 @@ const BRANCH = 'main';
 const CONFIG_PATH = 'cse.config.yml';
 const INTAKE_FILE = 'intake.yml';
 const COMMIT_MESSAGE = 'chore(onboard): intake';
+const PRIOR_COMMIT_MESSAGE = 'chore(onboard): prior solves';
 const ISO_DATE_LENGTH = 10;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -47,6 +49,8 @@ export interface IntakeFields {
   readonly target: IntakeTarget;
   readonly timezone: string;
   readonly startDate: string;
+  /** Problems solved before the site; empty when the learner marked none. */
+  readonly prior: readonly number[];
 }
 
 export type IntakeCode =
@@ -54,7 +58,8 @@ export type IntakeCode =
   | 'invalid-name'
   | 'invalid-target'
   | 'invalid-timezone'
-  | 'invalid-start-date';
+  | 'invalid-start-date'
+  | 'invalid-prior';
 
 export type IntakeParse = { readonly ok: IntakeFields } | { readonly error: IntakeCode };
 
@@ -118,7 +123,10 @@ export function parseIntake(body: unknown, todayIso: string): IntakeParse {
   if (typeof startDate !== 'string' || !isStartDateInWindow(startDate, todayIso))
     return { error: 'invalid-start-date' };
 
-  return { ok: { name, target, timezone, startDate } };
+  const prior = body['prior'] === undefined ? [] : parsePriorProblems(body['prior']);
+  if (prior === null) return { error: 'invalid-prior' };
+
+  return { ok: { name, target, timezone, startDate, prior } };
 }
 
 /** The four-line file; JSON quoting makes any name a valid double-quoted YAML scalar. */
@@ -176,6 +184,14 @@ export async function handleIntake(
     (await checkRepoOwner(fetchImpl, token, target, user.login, cors)) ??
     (await checkNotOnboarded(fetchImpl, token, target, cors));
   if (refusal !== null) return refusal;
+
+  // Prior first: the onboard Action fires on the intake.yml push and bootstrap reads prior.yml.
+  if (parsed.ok.prior.length > 0) {
+    const priorFile: FileTarget = { ...target, path: PRIOR_PATH };
+    const priorCommit = { message: PRIOR_COMMIT_MESSAGE, content: priorYaml(parsed.ok.prior) };
+    const priorWritten = await writeFile(fetchImpl, token, priorFile, priorCommit, cors);
+    if (priorWritten.kind === 'refused') return priorWritten.response;
+  }
 
   const file: FileTarget = { ...target, path: INTAKE_FILE };
   const commit = { message: COMMIT_MESSAGE, content: intakeYaml(parsed.ok) };

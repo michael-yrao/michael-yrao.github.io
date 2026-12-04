@@ -26,6 +26,11 @@ DIARY_BACKUP_REPO = "michael-yrao/diary-backup"
 binding = "INTERVIEWS"
 id = "0594d82515de4698b07ae8fbb5bb5b56"
 
+# GitHub login -> "pro"; an absent login is Free (TIERS.md). Nobody is on Pro yet.
+[[kv_namespaces]]
+binding = "TIERS"
+id = "d87785ecda374322a77d6498d5840f5d"
+
 # Rate limits are on, and the worker refuses requests (503) when a binding is missing. If the
 # free plan rejects them at deploy time, re-comment these two blocks by hand.
 [[ratelimits]]
@@ -54,6 +59,13 @@ name = "DIARY_SEEN"
 namespace_id = "1005"
   [ratelimits.simple]
   limit = 30
+  period = 60
+
+[[ratelimits]]
+name = "GRADE_REQUESTS"
+namespace_id = "1006"
+  [ratelimits.simple]
+  limit = 10
   period = 60
 
 # The nightly diary backup, a safety net for failed write-time backups and edits made in KV.

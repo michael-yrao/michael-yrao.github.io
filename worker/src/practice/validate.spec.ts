@@ -11,6 +11,7 @@ const COMPLEXITY = {
   whySpace: 'a few counters',
 };
 const COMPLETE = { complete: true, rating: 'clean', tests: '9/9', complexity: COMPLEXITY };
+const FACTS = { solutionViewed: false, hintShown: true, wrongRuns: 2, tooSlowRuns: 0 };
 
 function attempt(fields: Record<string, unknown>) {
   const header = {
@@ -29,6 +30,19 @@ describe('validateAttempt header', () => {
     { name: 'in-progress', fields: {}, ok: true },
     { name: 'complete', fields: COMPLETE, ok: true },
     { name: 'unknown header key', fields: { extra: 1 }, ok: false },
+    {
+      name: 'valid graded',
+      fields: { ...COMPLETE, graded: { time: 'O(n)', space: 'O(1)' } },
+      ok: true,
+    },
+    {
+      name: 'malformed graded',
+      fields: { ...COMPLETE, graded: { time: 'O(n)', space: '', extra: 1 } },
+      ok: false,
+    },
+    { name: 'valid facts with proposed', fields: { ...COMPLETE, facts: FACTS, proposed: 'shaky' }, ok: true },
+    { name: 'facts without proposed', fields: { ...COMPLETE, facts: FACTS }, ok: false },
+    { name: 'a negative count in facts', fields: { ...COMPLETE, facts: { ...FACTS, wrongRuns: -1 }, proposed: 'shaky' }, ok: false },
     { name: 'provisional', fields: { complete: true, tests: '9/9' }, ok: true },
     { name: 'provisional with failing tests', fields: { complete: true, tests: '2/3' }, ok: false },
     { name: 'provisional with 0/0', fields: { complete: true, tests: '0/0' }, ok: false },

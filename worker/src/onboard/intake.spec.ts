@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { handle, type OnboardEnv } from './handler';
+import { MAX_PRIOR_PROBLEMS } from '../prior/prior';
 import { parseIntake } from './intake';
 
 const ORIGIN = 'https://progressiveoverflow.com';
@@ -14,6 +15,7 @@ const API = 'https://api.github.com';
 const REPO_URL = `${API}/repos/alice/cse-progress`;
 const CONFIG_URL = `${REPO_URL}/contents/cse.config.yml?ref=main`;
 const INTAKE_URL = `${REPO_URL}/contents/intake.yml`;
+const PRIOR_URL = `${REPO_URL}/contents/docs/foundations/dsa/mastery/prior.yml`;
 const ALICE_REPO = { owner: { login: 'alice', type: 'User' } };
 const TODAY = '2026-10-19';
 const TIMEZONE = 'America/New_York';
@@ -69,12 +71,25 @@ describe('parseIntake', () => {
     ['startDate today-32', valid({ startDate: '2026-09-17' }), 'invalid-start-date'],
     ['startDate today+32', valid({ startDate: '2026-11-20' }), 'invalid-start-date'],
     ['startDate today+31', valid({ startDate: '2026-11-19' }), null],
+    ['prior zero', valid({ prior: [0] }), 'invalid-prior'],
+    ['prior string entry', valid({ prior: ['1'] }), 'invalid-prior'],
+    ['prior not an array', valid({ prior: true }), 'invalid-prior'],
+    ['prior over the cap', valid({ prior: Array.from({ length: MAX_PRIOR_PROBLEMS + 1 }, (_, i) => i + 1) }), 'invalid-prior'],
   ];
 
   it.each(cases)('%s', (_label, body, code) => {
     const result = parseIntake(body, TODAY);
     if (code === null) expect('ok' in result).toBe(true);
     else expect(result).toEqual({ error: code });
+  });
+
+  const priorCases: ReadonlyArray<[string, Record<string, unknown>, readonly number[]]> = [
+    ['prior absent', {}, []],
+    ['prior unsorted with a duplicate', { prior: [76, 23, 23] }, [23, 76]],
+  ];
+
+  it.each(priorCases)('%s', (_label, fields, prior) => {
+    expect(parseIntake(valid(fields), TODAY)).toMatchObject({ ok: { prior } });
   });
 });
 
@@ -154,5 +169,41 @@ describe('POST /onboard/intake', () => {
     const content = (JSON.parse(puts[0]?.body ?? '{}') as { content: string }).content;
     const decoded = new TextDecoder().decode(Uint8Array.from(atob(content), (c) => c.charCodeAt(0)));
     expect(decoded).toBe(EXPECTED_YAML);
+  });
+
+  const decode = (call: Call | undefined): string => {
+    const content = (JSON.parse(call?.body ?? '{}') as { content: string }).content;
+    return new TextDecoder().decode(Uint8Array.from(atob(content), (c) => c.charCodeAt(0)));
+  };
+
+  it('writes prior.yml before intake.yml', async () => {
+    const { fetchImpl, calls } = stubFetch(
+      aliceScript({
+        [`GET ${PRIOR_URL}?ref=main`]: { status: 404 },
+        [`PUT ${PRIOR_URL}`]: { status: 201, body: {} },
+      }),
+    );
+    const response = await handle(
+      intakeRequest(valid({ prior: [76, 23, 23], startDate: todayNow })),
+      ENV,
+      fetchImpl,
+    );
+    expect(response.status).toBe(200);
+    const puts = calls.filter((call) => call.method === 'PUT');
+    expect(puts.map((call) => call.url)).toEqual([PRIOR_URL, INTAKE_URL]);
+    expect(decode(puts[0])).toBe('problems: [23, 76]\n');
+  });
+
+  it('writes no intake.yml when the prior write is refused', async () => {
+    const { fetchImpl, calls } = stubFetch(
+      aliceScript({
+        [`GET ${PRIOR_URL}?ref=main`]: { status: 404 },
+        [`PUT ${PRIOR_URL}`]: { status: 403, body: {} },
+      }),
+    );
+    const response = await handle(intakeRequest(valid({ prior: [1], startDate: todayNow })), ENV, fetchImpl);
+    expect(response.status).not.toBe(200);
+    const puts = calls.filter((call) => call.method === 'PUT');
+    expect(puts.map((call) => call.url)).toEqual([PRIOR_URL]);
   });
 });

@@ -20,6 +20,13 @@ import {
 } from '../github/write-file';
 import { gateOrigin, preflight, type PatternSenseEnv } from '../pattern-sense/handler';
 import {
+  handleGrade,
+  handleTier,
+  sdkGraderClient,
+  type GradeEnv,
+  type GraderClientFactory,
+} from './grade';
+import {
   ATTEMPTS_DIR,
   isCompleteAttemptText,
   isRatedAttemptText,
@@ -188,17 +195,22 @@ async function handleLatest(
 
 export async function handle(
   request: Request,
-  env: PatternSenseEnv,
+  env: PatternSenseEnv & GradeEnv,
   fetchImpl: FetchImpl,
+  makeClient: GraderClientFactory = sdkGraderClient,
 ): Promise<Response> {
   const cors = gateOrigin(request, env);
   if (cors instanceof Response) return cors;
 
-  if (request.method === 'OPTIONS') return preflight(cors);
-  if (request.method !== 'POST') return failure(405, 'method-not-allowed', cors);
+  if (request.method === 'OPTIONS') return preflight(cors, 'GET, POST, OPTIONS');
 
   const { pathname } = new URL(request.url);
+  const call = { request, env, fetchImpl, cors, makeClient };
+  if (pathname === `${ROUTE_PREFIX}tier` && request.method === 'GET') return handleTier(call);
+  if (request.method !== 'POST') return failure(405, 'method-not-allowed', cors);
+
   if (pathname === `${ROUTE_PREFIX}save`) return handleSave(request, fetchImpl, cors);
   if (pathname === `${ROUTE_PREFIX}latest`) return handleLatest(request, fetchImpl, cors);
+  if (pathname === `${ROUTE_PREFIX}grade`) return handleGrade(call);
   return failure(404, 'not-found', cors);
 }

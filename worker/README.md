@@ -69,15 +69,18 @@ gets a 503 when a binding is missing.
 
 ## GitHub sign-in
 
-`src/auth/` serves two routes, `src/pattern-sense/` one, `src/practice/` two, `src/onboard/` two and `src/engine/` one, for the site's GitHub sign-in and saves:
+`src/auth/` serves two routes, `src/pattern-sense/` one, `src/practice/` four, `src/prior/` one, `src/onboard/` two and `src/engine/` one, for the site's GitHub sign-in and saves:
 
 - `src/auth/`: `POST /auth/token` swaps GitHub's one-time login code for a token and returns your GitHub login.
 - `src/auth/`: `POST /auth/refresh` swaps a refresh token for a new token.
 - `src/pattern-sense/`: `POST /pattern-sense/save` writes `dashboard/pattern_sense_results/<YYYYMMDD>.json` to a repo you own.
 - `src/practice/`: `POST /practice/save` writes an attempt to `dsa/attempts/<YYYYMMDD>/` in a repo you own.
 - `src/practice/`: `POST /practice/latest` returns your newest saved attempt for a problem.
+- `src/practice/`: `GET /practice/tier`: the signed-in login's tier, `free` or `pro`.
+- `src/practice/`: `POST /practice/grade`: Pro only; Claude reads a passing solution's time and space and the stated why.
+- `src/prior/`: `POST /prior/save` writes `docs/foundations/dsa/mastery/prior.yml`, the problems you solved before, to a repo you own.
 - `src/onboard/`: `POST /onboard/dsa` creates your `cse-progress` repo from the cse-coach template, or adopts the one you already have.
-- `src/onboard/`: `POST /onboard/intake` takes `{name, target, timezone, startDate}` and writes `intake.yml` to your `cse-progress` repo; it answers 409 `already-onboarded` once `cse.config.yml` exists.
+- `src/onboard/`: `POST /onboard/intake` takes `{name, target, timezone, startDate}` and an optional `prior` (problem numbers), writes `prior.yml` first when `prior` has any, then `intake.yml` to your `cse-progress` repo; it answers 409 `already-onboarded` once `cse.config.yml` exists.
 - `src/engine/`: `POST /engine/weekly-build` takes `{owner, repo}` (and an optional `rebuildWeek`, a Monday `YYYY-MM-DD`, passed to the workflow as the `rebuild_week` input; 400 `invalid-request` otherwise), enables the repo's `weekly-build.yml` workflow and dispatches it on `main` (202 `{status: 'dispatched'}`); refuses 409 `no-config` when the repo has no `cse.config.yml`.
 - `POST /engine/approve-week` takes `{owner, repo, weekOf}` (a Monday, `YYYY-MM-DD`) and removes the `<!-- status: draft -->` line from that week's schedule file in one commit (200 `{status: 'approved'}`); refuses 400 `invalid-request` for a `weekOf` that is not a Monday, 404 `no-week` when the file is missing, 409 `not-draft` when it has no marker line.
 - `POST /engine/update`: brings the learner's repo up to the current cse-coach engine (one commit; edited files are kept).

@@ -13,6 +13,7 @@ import {
   ROUTE_PREFIX as PATTERN_SENSE_PREFIX,
 } from './pattern-sense/handler';
 import { handle as handlePractice, ROUTE_PREFIX as PRACTICE_PREFIX } from './practice/handler';
+import { handle as handlePrior, ROUTE_PREFIX as PRIOR_PREFIX } from './prior/handler';
 import {
   handle as handleCoach,
   ROUTE_PREFIX as COACH_PREFIX,
@@ -102,6 +103,10 @@ export interface Env extends OnboardEnv {
   DIARY_BACKUP_TOKEN?: string;
   readonly DIARY_BACKUP_REPO?: string;
   readonly OWNER_LOGIN?: string;
+  readonly TIERS?: KVNamespace;
+  GRADE_REQUESTS?: RateLimiter;
+  readonly GRADER_ENABLED?: string;
+  readonly ANTHROPIC_API_KEY?: string;
 }
 
 /** Builds the live coach wiring for one request, or null when the coach runtime is not bound. */
@@ -142,6 +147,9 @@ export function buildFetch<E extends Env = Env>(coachWiringFor: CoachWiringFacto
     }
     if (pathname.startsWith(PRACTICE_PREFIX)) {
       return handlePractice(request, env, (input, init) => fetch(input, init));
+    }
+    if (pathname.startsWith(PRIOR_PREFIX)) {
+      return handlePrior(request, env, (input, init) => fetch(input, init));
     }
     if (pathname.startsWith(COACH_PREFIX)) {
       const wiring = coachWiringFor === null ? null : coachWiringFor(env);

@@ -16,8 +16,13 @@ const PATH_PATTERN = /^dsa\/attempts\/(\d{8})\/(\d+)_[a-z0-9_]+\.py$/;
 const TESTS_PATTERN = /^(\d+)\/(\d+)$/;
 const RATINGS: readonly unknown[] = ['clean', 'shaky', 'blank'];
 const HEADER_KEYS: readonly string[] = ['complete', 'rating', 'tests', 'complexity', 'savedAt'];
-const MAX_LABEL_CHARS = 200;
-const MAX_WHY_CHARS = 2000;
+const OPTIONAL_HEADER_KEYS: readonly string[] = ['graded', 'facts', 'proposed'];
+const FACT_FLAG_KEYS: readonly string[] = ['solutionViewed', 'hintShown'];
+const FACT_COUNT_KEYS: readonly string[] = ['wrongRuns', 'tooSlowRuns'];
+const FACT_KEYS: readonly string[] = [...FACT_FLAG_KEYS, ...FACT_COUNT_KEYS];
+const GRADED_KEYS: readonly string[] = ['time', 'space'];
+export const MAX_LABEL_CHARS = 200;
+export const MAX_WHY_CHARS = 2000;
 const COMPLEXITY_LIMITS: readonly (readonly [string, number])[] = [
   ['time', MAX_LABEL_CHARS],
   ['space', MAX_LABEL_CHARS],
@@ -109,8 +114,31 @@ function isCompleteComplexity(complexity: unknown): boolean {
   return COMPLEXITY_LIMITS.every(([key, maxChars]) => isBoundedText(complexity[key], maxChars));
 }
 
+function isValidGraded(graded: unknown): boolean {
+  if (!isRecord(graded) || !hasExactKeys(graded, GRADED_KEYS)) return false;
+  return GRADED_KEYS.every((key) => isBoundedText(graded[key], MAX_LABEL_CHARS));
+}
+
+function isValidFacts(facts: unknown): boolean {
+  if (!isRecord(facts) || !hasExactKeys(facts, FACT_KEYS)) return false;
+  const isFlagsValid = FACT_FLAG_KEYS.every((key) => typeof facts[key] === 'boolean');
+  const isCountsValid = FACT_COUNT_KEYS.every((key) => Number.isInteger(facts[key]) && (facts[key] as number) >= 0);
+  return isFlagsValid && isCountsValid;
+}
+
+/** `facts` and `proposed` come together or not at all; each is checked against its shape. */
+function isValidProposal(header: Record<string, unknown>): boolean {
+  const hasFacts = 'facts' in header;
+  if (hasFacts !== 'proposed' in header) return false;
+  return !hasFacts || (isValidFacts(header['facts']) && RATINGS.includes(header['proposed']));
+}
+
 function isValidHeader(header: Record<string, unknown>): boolean {
-  if (!hasExactKeys(header, HEADER_KEYS)) return false;
+  const allowed = [...HEADER_KEYS, ...OPTIONAL_HEADER_KEYS];
+  const hasOnlyKnownKeys = Object.keys(header).every((key) => allowed.includes(key));
+  if (!hasOnlyKnownKeys || !HEADER_KEYS.every((key) => key in header)) return false;
+  if ('graded' in header && !isValidGraded(header['graded'])) return false;
+  if (!isValidProposal(header)) return false;
   const { complete, rating, tests, complexity, savedAt } = header;
   if (typeof complete !== 'boolean') return false;
   if (typeof savedAt !== 'string' || !isValidTimestamp(savedAt)) return false;
