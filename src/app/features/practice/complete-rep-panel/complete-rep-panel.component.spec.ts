@@ -1,6 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
-import { CompleteRepPanelComponent, CompletedRep, InferredBounds, LegendItem, ReferenceBounds, RepChoices } from './complete-rep-panel.component';
+import type { RatingProposal } from '../../../core/practice/propose-rating';
+import { CompleteRepPanelComponent, CompletedRep, GradeOutcome, LegendItem, ReferenceBounds, RepChoices } from './complete-rep-panel.component';
+
+const WRONG_RUNS_PROPOSAL: RatingProposal = { rating: 'shaky', rule: { fact: 'wrongRuns', min: 2, rating: 'shaky' }, count: 3 };
 
 const POOL = ['O(1)', 'O(n)', 'O(n log n)'];
 const CHOICES = { time: POOL, space: POOL };
@@ -11,8 +14,7 @@ function render(
   reference: ReferenceBounds | null,
   choices: RepChoices = CHOICES,
   legend: readonly LegendItem[] = [],
-  inferred: InferredBounds | null = null,
-  pool: readonly string[] = [],
+  proposal: RatingProposal | null = null,
 ): {
   fixture: ComponentFixture<CompleteRepPanelComponent>;
   root: HTMLElement;
@@ -22,8 +24,7 @@ function render(
   fixture.componentRef.setInput('choices', choices);
   fixture.componentRef.setInput('legend', legend);
   fixture.componentRef.setInput('reference', reference);
-  fixture.componentRef.setInput('inferred', inferred);
-  fixture.componentRef.setInput('pool', pool);
+  fixture.componentRef.setInput('proposal', proposal);
   const emitted: CompletedRep[] = [];
   fixture.componentInstance.saved.subscribe((rep) => emitted.push(rep));
   fixture.detectChanges();
@@ -142,46 +143,72 @@ describe('CompleteRepPanelComponent', () => {
     expect(text('.rep__key')).toEqual(hasKey ? ['no reference bound'] : []);
   });
 
-  it.each([
+  const BOTH_BOUNDS: GradeOutcome = {
+    status: 'ok',
+    grade: { time: { bound: 'O(n)', notes: [] }, space: { bound: 'O(1)', notes: [] } },
+  };
+  const TIME_BOUND_ONLY: GradeOutcome = {
+    status: 'ok',
+    grade: { time: { bound: 'O(n log n)', notes: [] }, space: { bound: null, notes: [] } },
+  };
+
+  it.each<{
+    name: string;
+    grade: GradeOutcome | null;
+    marks: string[];
+    sources: string[];
+    refWhys: string[];
+    graded: { time: string; space: string } | undefined;
+  }>([
     {
-      name: 'inferred on both axes: graded against the code, no why',
-      inferred: { time: 'O(n log n)', space: 'O(1)' },
-      picks: ['O(n log n)', 'O(n)'],
-      marks: ['check', 'x O(1)'],
-      sources: ['Graded against your code', 'Graded against your code'],
-      refWhys: [],
-    },
-    {
-      name: 'inferred null on an axis: that axis is graded against the reference, with its why',
-      inferred: { time: null, space: 'O(1)' },
-      picks: ['O(n)', 'O(1)'],
+      name: 'Pro, a grader bound on both axes: graded against it, with the Claude icon',
+      grade: BOTH_BOUNDS,
       marks: ['check', 'check'],
-      sources: ['Graded against the reference', 'Graded against your code'],
-      refWhys: ['one pass'],
+      sources: ['Graded by Claude', 'Graded by Claude'],
+      refWhys: [],
+      graded: { time: 'O(n)', space: 'O(1)' },
     },
-  ])('graded against the code, $name', ({ inferred, picks, marks, sources, refWhys }) => {
-    const { fixture, root } = render(REFERENCE, CHOICES, [], inferred, POOL);
-    fill(fixture, picks[0], picks[1], ['x', 'y']);
+    {
+      name: 'Pro, a grader bound on time only: space stays on the reference',
+      grade: TIME_BOUND_ONLY,
+      marks: ['x O(n log n)', 'check'],
+      sources: ['Graded by Claude', ''],
+      refWhys: ['two counters'],
+      graded: undefined,
+    },
+    {
+      name: 'Pro, the grader failed: the reference grades, with the unavailable icon',
+      grade: { status: 'failed' },
+      marks: ['check', 'check'],
+      sources: ['Grader unavailable', 'Grader unavailable'],
+      refWhys: ['one pass', 'two counters'],
+      graded: undefined,
+    },
+    {
+      name: 'Free: the reference grades and no icon shows',
+      grade: null,
+      marks: ['check', 'check'],
+      sources: ['', ''],
+      refWhys: ['one pass', 'two counters'],
+      graded: undefined,
+    },
+  ])('grader, $name', ({ grade, marks, sources, refWhys, graded }) => {
+    const { fixture, root, emitted } = render(REFERENCE);
+    fixture.componentRef.setInput('grade', grade);
+    fill(fixture, 'O(n)', 'O(1)', ['x', 'y']);
 
     buttonByText(root, 'Check').click();
     fixture.detectChanges();
+    root.querySelector<HTMLInputElement>('input[type="radio"]')!.click();
+    fixture.detectChanges();
+    buttonByText(root, 'Save rep').click();
 
-    const marksText = Array.from(root.querySelectorAll('.rep__mark')).map((el) =>
-      `${el.querySelector('app-icon svg')?.getAttribute('data-name') ?? ''} ${el.textContent?.trim() ?? ''}`.trim(),
-    );
-    const sourceLabels = Array.from(root.querySelectorAll('.rep__source app-icon svg')).map((svg) => svg.getAttribute('aria-label'));
-    expect(marksText).toEqual(marks);
-    expect(sourceLabels).toEqual(sources);
+    const markEls = Array.from(root.querySelectorAll('.rep__mark'));
+    expect(markEls.map((el) => `${el.querySelector('app-icon svg')?.getAttribute('data-name') ?? ''} ${el.textContent?.trim() ?? ''}`.trim())).toEqual(marks);
+    expect(markEls.map((el) => el.querySelector('.rep__source')?.getAttribute('title') ?? '')).toEqual(sources);
+    expect(markEls.map((el) => el.querySelector('.rep__source')?.getAttribute('aria-label') ?? '')).toEqual(sources);
     expect(Array.from(root.querySelectorAll('.rep__ref-why')).map((el) => el.textContent?.trim())).toEqual(refWhys);
-  });
-
-  it.each([
-    { name: 'between its pool neighbours', choices: ['O(1)', 'O(n log n)'], label: 'O(n)', expected: ['O(1)', 'O(n)', 'O(n log n)'] },
-    { name: 'after every choice the pool lists earlier', choices: ['O(1)', 'O(n)'], label: 'O(n log n)', expected: ['O(1)', 'O(n)', 'O(n log n)'] },  ])('an inferred label is inserted in pool order, $name', ({ choices, label, expected }) => {
-    const { root } = render(REFERENCE, { time: choices, space: choices }, [], { time: label, space: null }, POOL);
-
-    const row = root.querySelectorAll('.rep__row')[0];
-    expect(Array.from(row.querySelectorAll('.rep__chip')).map((c) => c.textContent?.trim())).toEqual(expected);
+    expect(emitted[0].graded).toEqual(graded);
   });
 
   it.each([
@@ -211,6 +238,41 @@ describe('CompleteRepPanelComponent', () => {
     expect(radios().map((r) => r.disabled)).toEqual([false, false, false]);
     expect(radios().some((r) => r.checked)).toBe(false);
     expect(chip(root, 0, 'O(1)').disabled).toBe(true);
+  });
+
+  it('pre-selects the proposed rating and shows its deciding fact with the count', () => {
+    const { fixture, root } = render(REFERENCE, CHOICES, [], WRONG_RUNS_PROPOSAL);
+    fill(fixture, 'O(n)', 'O(1)', [WHY, 'two counters']);
+    buttonByText(root, 'Check').click();
+    fixture.detectChanges();
+
+    const radios = Array.from(root.querySelectorAll('input[type="radio"]')) as HTMLInputElement[];
+    const fact = root.querySelector('.rep__fact');
+    expect(radios.map((r) => r.checked)).toEqual([false, true, false]);
+    expect(fact?.getAttribute('aria-label')).toBe('Wrong-answer runs');
+    expect(fact?.getAttribute('title')).toBe('Wrong-answer runs');
+    expect(fact?.textContent?.trim()).toBe('3');
+    expect(fact?.closest('.rep__option')?.querySelector('input')).toBe(radios[1]);
+  });
+
+  it('pre-selects nothing without a proposal', () => {
+    const { root } = render(REFERENCE);
+
+    expect(Array.from(root.querySelectorAll('input[type="radio"]')).some((r) => (r as HTMLInputElement).checked)).toBe(false);
+    expect(root.querySelector('.rep__fact')).toBeNull();
+  });
+
+  it('saves the learner pick, not the proposal', () => {
+    const { fixture, root, emitted } = render(REFERENCE, CHOICES, [], WRONG_RUNS_PROPOSAL);
+    fill(fixture, 'O(n)', 'O(1)', [WHY, 'two counters']);
+    buttonByText(root, 'Check').click();
+    fixture.detectChanges();
+
+    (root.querySelectorAll('input[type="radio"]')[2] as HTMLInputElement).click();
+    fixture.detectChanges();
+    buttonByText(root, 'Save rep').click();
+
+    expect(emitted[0].rating).toBe('blank');
   });
 
   it('Save rep emits the rating and the bounds with the whys trimmed', () => {

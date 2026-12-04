@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 
 import { AlgorithmMeta, BarsState, GraphState, GridState, LineState } from '../../../core/models/algorithm.model';
 import { PracticeProblem } from '../../../core/models/practice.model';
@@ -62,6 +62,8 @@ export class PracticeDescriptionComponent {
   readonly meta = input<AlgorithmMeta | null>(null);
   /** Where the hint card's Solution link goes; null (the default) offers none. */
   readonly solutionLink = input<readonly (string | number)[] | null>(null);
+  /** Fires when the hint card reveals its hint. */
+  readonly hintShown = output<void>();
 
   readonly hasStatement = computed(() => !!this.problem()?.statement);
 

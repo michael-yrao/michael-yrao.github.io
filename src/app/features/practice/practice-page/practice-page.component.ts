@@ -21,19 +21,19 @@ import {
   attemptPath,
   buildAttemptFile,
   parseAttemptFile,
+  type AttemptComplexity,
 } from '../../../core/practice/practice-attempt';
+import { RatingProposal, proposeRating } from '../../../core/practice/propose-rating';
+import { RepFacts, clearRepFacts, freezeRepFacts, recordHintShown, recordRun } from '../../../core/practice/rep-facts';
 import { BigOService } from '../../../core/services/big-o.service';
-import { ComplexityAnalyzerService } from '../../../core/services/complexity-analyzer.service';
 import { PracticeSaveService } from '../../../core/services/practice-save.service';
 import { TodaySessionService } from '../../../core/today-session/today-session.service';
 import { ProvisionalRepService } from '../../../core/services/provisional-rep.service';
 import { addRecord } from '../../../core/services/provisional-records';
 import { PythonRunnerService } from '../../../core/runner/python-runner.service';
-import type { BigOEntry } from '../../../core/models/big-o.model';
-import type { PracticeProblem } from '../../../core/models/practice.model';
-import type { ComplexityModule } from '../../../core/big-o/complexity-modules';
+import { stressCountOf, type PracticeProblem } from '../../../core/models/practice.model';
 import type { RepoRef } from '../../../core/services/github-file.service';
-import { InferredComplexity, RunState } from '../../../core/runner/runner.model';
+import { RunState } from '../../../core/runner/runner.model';
 import { lockedProblem } from '../../interview/session/candidate-lock';
 import { CaseResultsComponent } from '../../../shared/components/case-results/case-results.component';
 import { CodeEditorComponent } from '../../../shared/components/code-editor/code-editor.component';
@@ -47,6 +47,7 @@ import {
 } from '../practice-header/practice-header.component';
 import { CompleteRepPanelComponent, CompletedRep, LegendItem, ReferenceBounds, RepChoices } from '../complete-rep-panel/complete-rep-panel.component';
 import { injectPracticeProblem } from '../practice-problem';
+import { ProGrading } from './pro-grading';
 import { IconComponent } from '../../../shared/components/icon/icon.component';
 import type { IconName } from '../../../shared/components/icon/icon-paths';
 import { MAX_SOLUTION_TABS, SolutionTabs, loadDraftStamp, loadTabs, saveTabs } from '../practice-tabs';
@@ -115,6 +116,7 @@ const closeConfirm = (position: number): string => `Close Solution ${position}? 
     PracticeHeaderComponent,
     ProblemTitleComponent,
   ],
+  providers: [ProGrading],
   // Host metadata rather than @HostListener: another runtime symbol would land in the initial bundle.
   host: {
     '(document:keydown)': 'onShortcut($event)',
@@ -132,7 +134,7 @@ export class PracticePageComponent {
   private readonly provisional = inject(ProvisionalRepService);
   private readonly coachContext = inject(CoachContextService);
   protected readonly bigO = inject(BigOService);
-  private readonly analyzer = inject(ComplexityAnalyzerService);
+  private readonly pro = inject(ProGrading);
 
   // A decorator query, not viewChild(): the signal-query helper is another runtime symbol
   // that would land in the initial bundle.
@@ -204,6 +206,8 @@ export class PracticePageComponent {
   readonly copyMark = signal<IconName | null>(null);
   /** How many cases the last run was asked to run (all of them, or the sample). */
   readonly runCaseCount = signal(0);
+  /** How many of those are small cases; a run that failed one never reaches the large cases. */
+  private readonly runSmallCount = signal(0);
 
   readonly isProblemOpen = signal(true);
   readonly isCodeOpen = signal(true);
@@ -265,15 +269,19 @@ export class PracticePageComponent {
     const state = this.runState();
     const run = this.lastRun();
     if (!state || state.status !== 'done' || state.runError || run?.number !== this.number()) return null;
-    const total = this.runCaseCount();
-    return state.results.length === total && total > 0 ? { passed: this.passedCount(), total } : null;
+    const ran = state.results.length;
+    // A failing small case skips the large ones, so a finished run holds either every asked case or only the small ones.
+    const isFinished = ran === this.runCaseCount() || ran === this.runSmallCount();
+    return isFinished && ran > 0 ? { passed: this.passedCount(), total: ran } : null;
   });
 
   /** The run state of a full pass on exactly the code now in the editor; null when there is none. */
   private readonly passingRun = computed<RunState | null>(() => {
     const tally = this.latestTally();
     const isSameCode = this.lastRun()?.code === this.text();
-    const isFullRun = tally?.total === this.problem()?.cases.length;
+    const problem = this.problem();
+    // Every small case and every large case ran.
+    const isFullRun = problem !== null && tally?.total === problem.cases.length + stressCountOf(problem);
     return tally !== null && isFullRun && tally.passed === tally.total && isSameCode ? this.runState() : null;
   });
 
@@ -282,6 +290,18 @@ export class PracticePageComponent {
 
   /** The provisional rep stored for the latest full pass; null until one passes. */
   private readonly pass = signal<PassRecord | null>(null);
+
+  /** The rep's facts as frozen at its first full pass, with the path they belong to. */
+  private readonly frozen = signal<{ readonly path: string; readonly facts: RepFacts } | null>(null);
+
+  /** The rating the frozen facts propose for the open problem's rep; null without facts or rules. */
+  protected readonly proposal = computed<RatingProposal | null>(() => {
+    const frozen = this.frozen();
+    const problem = this.problem();
+    if (frozen === null || problem === null) return null;
+    if (frozen.path !== attemptPath(this.clock.today(), problem.number, problem.title)) return null;
+    return proposeRating(problem.ratingRules, frozen.facts);
+  });
 
   /** The passing run on the current code that no complete or provisional save of this day has covered. */
   private readonly unsavedPass = computed(() => {
@@ -312,11 +332,12 @@ export class PracticePageComponent {
   /** The head button reopens the rep panel whenever it could have opened on its own: a current pass, closed now. */
   protected readonly canReopenRep = computed(() => this.canSave() && this.canCompleteRep() && !this.isCompleting());
 
-  /** The complexity the analyzer read from the passing code; null until it answers, and while there is no pass or no analyzer. */
-  protected readonly inferred = signal<InferredComplexity | null>(null);
-
   /** The code of the run that passed, shown read-only in the left pane while the rep panel is open. */
   protected readonly passedCode = computed(() => this.lastRun()?.code ?? '');
+
+  /** The grader's answer to Check and its notes on the passed code, from the Pro grading flow. */
+  protected readonly gradeOutcome = this.pro.gradeOutcome;
+  protected readonly gradeMarks = this.pro.gradeMarks;
 
   /** This problem's reference bounds from big-o.json; null when it has no entry. */
   readonly reference = computed<ReferenceBounds | null>(() => {
@@ -352,7 +373,6 @@ export class PracticePageComponent {
   });
 
   private runSubscription: Subscription | null = null;
-  private analysisSubscription: Subscription | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   /** The tabs the debounce timer will write, with the problem and repo they were typed for. */
   private pendingSave: { readonly ref: RepoRef; readonly number: number; readonly tabs: SolutionTabs } | null = null;
@@ -367,20 +387,20 @@ export class PracticePageComponent {
   constructor() {
     effect(() => {
       const ref = this.ref();
-      if (ref) {
-        untracked(() => this.bigO.load(ref));
-        untracked(() => this.analyzer.load(ref));
-      }
+      if (ref) untracked(() => this.bigO.load(ref));
       const number = this.problem()?.number;
       if (!this.canSave() || !ref || number === undefined) return;
       untracked(() => void this.loadRemote(ref, number));
       untracked(() => this.resendPendingOnce());
     });
-    effect(() => {
-      const run = this.passingRun();
-      const modules = this.analyzer.modules();
-      const entry = this.bigO.entryFor(this.number() ?? 0);
-      untracked(() => this.inferComplexity(run, modules, entry));
+    this.pro.init({
+      ref: this.ref,
+      problem: this.problem,
+      number: this.number,
+      passingRun: this.passingRun,
+      passedCode: this.passedCode,
+      isCompleting: this.isCompleting,
+      reference: this.reference,
     });
     effect(() => {
       const run = this.passingRun();
@@ -420,31 +440,15 @@ export class PracticePageComponent {
       if (this.copyTimer) clearTimeout(this.copyTimer);
       if (this.passEffectTimer) clearTimeout(this.passEffectTimer);
       this.runSubscription?.unsubscribe();
-      this.analysisSubscription?.unsubscribe();
     });
   }
 
-  /** Reads the complexity off the passing code; with no pass, no analyzer or no entry, `inferred` is null. */
-  private inferComplexity(
-    run: RunState | null,
-    modules: readonly ComplexityModule[] | null,
-    entry: BigOEntry | null,
-  ): void {
-    this.analysisSubscription?.unsubscribe();
-    this.inferred.set(null);
-    const problem = this.problem();
-    if (run === null || modules === null || entry === null || !problem) return;
-    this.analysisSubscription = this.runner
-      .analyze({
-        modules,
-        pool: this.bigO.pool(),
-        source: this.passedCode(),
-        entry: problem.entry.method,
-        signature: problem.signature ?? '',
-        variables: entry.variables,
-        bind: entry.bind ?? null,
-      })
-      .subscribe((labels) => this.inferred.set(labels));
+  /** Check on the Pro tier: the left pane shows the passed code, and the grader reads it. */
+  protected async onChecked(stated: AttemptComplexity): Promise<void> {
+    if (!this.pro.isPro() || this.problem() === null) return;
+    this.isProblemOpen.set(true);
+    this.isShowingStatement.set(false);
+    await this.pro.check(stated);
   }
 
   /** The head button reopens the rep panel on the passing code. */
@@ -476,7 +480,9 @@ export class PracticePageComponent {
     this.runState.set(null);
     this.selectedCase.set(null);
     this.runCaseCount.set(0);
+    this.runSmallCount.set(0);
     this.lastRun.set(null);
+    this.pro.cancelAnalysis();
     this.isCompleting.set(false);
     this.isOutputOpen.set(false);
     this.editor?.setText(this.initialText());
@@ -517,23 +523,26 @@ export class PracticePageComponent {
 
   run(): void {
     const problem = this.problem();
-    if (problem) this.runCases(problem, problem.cases);
+    if (problem) this.runCases(problem, problem.cases, true);
   }
 
   runSample(): void {
     const problem = this.problem();
-    if (problem) this.runCases(problem, problem.cases.slice(0, SAMPLE_CASE_COUNT));
+    if (problem) this.runCases(problem, problem.cases.slice(0, SAMPLE_CASE_COUNT), false);
   }
 
-  private runCases(problem: PracticeProblem, cases: PracticeProblem['cases']): void {
+  /** A full run adds the problem's large cases; a sample run never does. */
+  private runCases(problem: PracticeProblem, cases: PracticeProblem['cases'], isFull: boolean): void {
     if (this.isBusy()) return;
     this.runSubscription?.unsubscribe();
     this.selectedCase.set(null);
     this.isCompleting.set(false);
     this.lastRun.set({ number: problem.number, code: this.text() });
-    this.runCaseCount.set(cases.length);
+    this.runSmallCount.set(cases.length);
+    this.runCaseCount.set(cases.length + (isFull ? stressCountOf(problem) : 0));
     this.isOutputOpen.set(true);
-    this.runSubscription = this.runner.run(this.text(), { ...problem, cases }).subscribe({
+    const runProblem = { ...problem, cases, stress: isFull ? problem.stress : undefined };
+    this.runSubscription = this.runner.run(this.text(), runProblem).subscribe({
       next: (state) => this.showRunState(state),
       error: (err: unknown) => {
         console.error(`Practice run failed for #${problem.number}`, err);
@@ -545,7 +554,29 @@ export class PracticePageComponent {
 
   private showRunState(state: RunState): void {
     this.runState.set(state);
+    this.recordFinishedRun(state);
     this.syncErrorLine();
+  }
+
+  /** A finished run counts toward the rep's facts; a run that could not run at all does not. */
+  private recordFinishedRun(state: RunState): void {
+    const target = this.repTarget();
+    if (target === null || state.status !== 'done' || state.runError) return;
+    recordRun(target.ref, target.path, state.results);
+  }
+
+  /** The hint card revealed its hint: a fact of today's rep. */
+  protected recordHint(): void {
+    const target = this.repTarget();
+    if (target !== null) recordHintShown(target.ref, target.path);
+  }
+
+  /** The repo and today's attempt path of the open problem; null until both are known. */
+  private repTarget(): { readonly ref: RepoRef; readonly path: string } | null {
+    const ref = this.ref();
+    const problem = this.problem();
+    if (ref === null || problem === null) return null;
+    return { ref, path: attemptPath(this.clock.today(), problem.number, problem.title) };
   }
 
   /** A click on a case tab in Output: the tinted line follows the case shown. */
@@ -629,13 +660,22 @@ export class PracticePageComponent {
   async completeRep(rep: CompletedRep): Promise<void> {
     this.isCompleting.set(false);
     const number = this.number();
+    const target = this.repTarget();
+    const frozen = this.frozen();
+    const proposal = this.proposal();
     if (number !== null) this.completedReps.update((all) => ({ ...all, [number]: rep }));
     const isSaved = await this.saveAttempt({
       complete: true,
       rating: rep.rating,
       tests: this.testsLabel(),
       complexity: rep.complexity,
+      ...(frozen !== null && proposal !== null ? { facts: frozen.facts, proposed: proposal.rating } : {}),
+      ...(rep.graded === undefined ? {} : { graded: rep.graded }),
     });
+    if (isSaved && target !== null) {
+      clearRepFacts(target.ref, target.path);
+      this.frozen.set(null);
+    }
     // Walk on only once the rep is on GitHub, so the leave guard has nothing left to ask about.
     if (isSaved && number !== null && this.todaySession.contains(number)) {
       this.todaySession.markCompleted(number);
@@ -655,6 +695,7 @@ export class PracticePageComponent {
     const tally = this.latestTally();
     if (this.pass()?.run === run || !ref || !problem || tally === null) return;
     const path = attemptPath(this.clock.today(), problem.number, problem.title);
+    this.frozen.set({ path, facts: freezeRepFacts(ref, path) });
     // eslint-disable-next-line no-restricted-syntax -- a wall-clock save timestamp, not "today"
     const savedAt = new Date();
     const tests = `${tally.total}/${tally.total}`;

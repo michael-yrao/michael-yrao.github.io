@@ -1,5 +1,8 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, untracked } from '@angular/core';
 
+import { SessionClock } from '../../../core/clock/session-clock.service';
+import { attemptPath } from '../../../core/practice/practice-attempt';
+import { recordSolutionViewed } from '../../../core/practice/rep-facts';
 import { PracticeDescriptionComponent } from '../../../shared/components/practice-description/practice-description.component';
 import { ApproachCompareComponent } from '../approach-compare/approach-compare.component';
 import { injectPracticeProblem } from '../practice-problem';
@@ -29,6 +32,7 @@ import { WalkthroughStateService } from '../walkthrough-state.service';
 export class SolutionPageComponent {
   protected readonly walkthrough = inject(WalkthroughStateService);
 
+  private readonly clock = inject(SessionClock);
   private readonly view = injectPracticeProblem();
   readonly ref = this.view.ref;
   readonly invalidSlug = this.view.invalidSlug;
@@ -50,5 +54,13 @@ export class SolutionPageComponent {
 
   constructor() {
     this.walkthrough.connect(this.meta);
+    // Opening the page counts as viewing the solution for today's rep, a typed URL included.
+    effect(() => {
+      const ref = this.ref();
+      const problem = this.problem();
+      if (ref === null || problem === null) return;
+      const path = attemptPath(this.clock.today(), problem.number, problem.title);
+      untracked(() => recordSolutionViewed(ref, path));
+    });
   }
 }

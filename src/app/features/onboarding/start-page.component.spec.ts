@@ -109,13 +109,19 @@ describe('StartPageComponent', () => {
       const toggles = Array.from(element.querySelectorAll<HTMLButtonElement>('.start__toggle'));
       toggles.find((b) => b.textContent?.trim() === 'Interview prep, big tech')?.click();
       fixture.detectChanges();
-      element.querySelector<HTMLFormElement>('form')?.dispatchEvent(new Event('submit'));
       const zone = element.querySelector<HTMLSelectElement>(TIMEZONE_ID)?.value;
+      element.querySelector<HTMLFormElement>('form')?.dispatchEvent(new Event('submit'));
+      fixture.detectChanges();
+      expect(onboarding.submitIntake).not.toHaveBeenCalled();
+      Array.from(element.querySelectorAll('button'))
+        .find((b) => b.textContent?.trim() === 'Skip')
+        ?.click();
       expect(onboarding.submitIntake).toHaveBeenCalledWith({
         name: 'ada',
         target: 'faang_interview',
         timezone: zone,
         startDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+        prior: [],
       });
     });
 

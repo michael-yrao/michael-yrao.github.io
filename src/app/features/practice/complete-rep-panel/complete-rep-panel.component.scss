@@ -132,8 +132,11 @@ $close-icon-size: 1.1rem;
 }
 
 .rep__mark--miss { color: var(--color-hard); }
+
 .rep__source {
-  margin-left: var(--space-sm);
+  display: inline-flex;
+  margin-inline-start: var(--space-sm);
+  vertical-align: middle;
   color: var(--color-text-muted);
 }
 .rep__ref-why,
@@ -143,4 +146,13 @@ $close-icon-size: 1.1rem;
   display: flex;
   align-items: center;
   gap: var(--space-sm);
+}
+
+.rep__fact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
 }

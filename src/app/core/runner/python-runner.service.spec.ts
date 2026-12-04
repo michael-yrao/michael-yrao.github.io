@@ -1,7 +1,13 @@
 import { TestBed } from '@angular/core/testing';
 
 import { PracticeProblem } from '../models/practice.model';
-import { PYTHON_WORKER_FACTORY, PythonRunnerService, RUN_TIME_LIMIT_MS } from './python-runner.service';
+import {
+  PYODIDE_LOAD_FAILED_MESSAGE,
+  PYODIDE_LOAD_LIMIT_MS,
+  PYTHON_WORKER_FACTORY,
+  PythonRunnerService,
+  RUN_TIME_LIMIT_MS,
+} from './python-runner.service';
 import { CaseOutcome, FreeRunState, RunState, WorkerMessage } from './runner.model';
 
 type Listener = (event: unknown) => void;
@@ -111,6 +117,85 @@ describe('PythonRunnerService', () => {
 
     expect(start()).not.toBe(worker);
     expect(workers.length).toBe(2);
+  });
+
+  it('ends the run with the load-failed message when the worker never sends ready', () => {
+    const worker = start();
+
+    vi.advanceTimersByTime(PYODIDE_LOAD_LIMIT_MS);
+
+    const last = states[states.length - 1];
+    expect(worker.isTerminated).toBe(true);
+    expect(last.status).toBe('done');
+    expect(last.runError).toBe(PYODIDE_LOAD_FAILED_MESSAGE);
+    expect(last.results.map((r) => r.verdict)).toEqual(['error', 'error', 'error']);
+  });
+
+  describe('large cases', () => {
+    const HASH = `sha256:${'a'.repeat(64)}`;
+    const LARGE_PROBLEM: PracticeProblem = {
+      ...PROBLEM,
+      stressBudgetMs: 3000,
+      stress: {
+        gen: 'def gen(rng, n, shape):\n    return [n]\n',
+        cases: [
+          { seed: 1, n: 100000, expected: 7, inputHash: HASH },
+          { seed: 2, n: 200000, shape: 'sorted', expected: 8, inputHash: HASH },
+        ],
+      },
+    };
+
+    function runWithSmallOutcomes(smallGot: readonly number[]): FakeWorker {
+      service.run('code', LARGE_PROBLEM).subscribe((state) => states.push(state));
+      const worker = workers[workers.length - 1];
+      const id = worker.posted[0].id;
+      worker.emit({ id, type: 'ready' });
+      smallGot.forEach((got, index) => worker.emit({ id, type: 'case', index, outcome: okOutcome(got) }));
+      worker.emit({ id, type: 'done' });
+      return worker;
+    }
+
+    it('a large case that outruns its budget ends the run: it and every later case are time-limit, the worker is discarded', () => {
+      const worker = runWithSmallOutcomes([1, 2, 3]);
+      expect(worker.posted.length).toBe(2);
+      const id = worker.posted[1].id;
+
+      worker.emit({ id, type: 'ready' });
+      worker.emit({ id, type: 'case-start', index: 0 });
+      vi.advanceTimersByTime(LARGE_PROBLEM.stressBudgetMs ?? 0);
+
+      const last = states[states.length - 1];
+      expect(worker.isTerminated).toBe(true);
+      expect(last.status).toBe('done');
+      expect(last.results.map((r) => r.verdict)).toEqual(['pass', 'pass', 'pass', 'time-limit', 'time-limit']);
+      expect(last.results.slice(3).map((r) => r.large)).toEqual([{ n: 100000 }, { n: 200000, shape: 'sorted' }]);
+    });
+
+    it('a large case that finishes in budget is judged against its expected value', () => {
+      const worker = runWithSmallOutcomes([1, 2, 3]);
+      const id = worker.posted[1].id;
+
+      worker.emit({ id, type: 'ready' });
+      worker.emit({ id, type: 'case-start', index: 0 });
+      vi.advanceTimersByTime(2999);
+      worker.emit({ id, type: 'case', index: 0, outcome: okOutcome(7) });
+      worker.emit({ id, type: 'case-start', index: 1 });
+      worker.emit({ id, type: 'case', index: 1, outcome: okOutcome(0) });
+      worker.emit({ id, type: 'done' });
+
+      const last = states[states.length - 1];
+      expect(worker.isTerminated).toBe(false);
+      expect(last.results.map((r) => r.verdict)).toEqual(['pass', 'pass', 'pass', 'pass', 'fail']);
+    });
+
+    it('a failed small case sends no large request', () => {
+      const worker = runWithSmallOutcomes([1, 99, 3]);
+
+      const last = states[states.length - 1];
+      expect(worker.posted.length).toBe(1);
+      expect(last.status).toBe('done');
+      expect(last.results.map((r) => r.verdict)).toEqual(['pass', 'fail', 'pass']);
+    });
   });
 
   describe('analyze', () => {

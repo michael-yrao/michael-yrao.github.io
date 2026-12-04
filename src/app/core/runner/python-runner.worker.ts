@@ -8,8 +8,11 @@ import {
   InferredComplexity,
   NO_INFERENCE,
   RunRequest,
+  STRESS_REBUILD_FAILED_MESSAGE,
+  StressRunRequest,
   WorkerMessage,
   buildCaseSpec,
+  buildStressSpec,
 } from './runner.model';
 
 const PYODIDE_INDEX_URL = 'https://cdn.jsdelivr.net/pyodide/v314.0.7/full/';
@@ -27,6 +30,9 @@ interface PyodideModule {
 interface DriverApi {
   readonly defineSolution: (code: string) => string;
   readonly runCase: (caseSpecJson: string) => string;
+  /** Builds one large case's input; returns '' on success, else a non-empty failure code. */
+  readonly prepareStress: (stressSpecJson: string) => string;
+  readonly runPrepared: (isDigest: boolean) => string;
   readonly runFree: (code: string) => string;
   readonly setupAnalyzer: (payloadJson: string) => void;
   readonly analyzeCode: (payloadJson: string) => string;
@@ -46,6 +52,8 @@ async function createDriver(): Promise<DriverApi> {
     analyzeCode: pyodide.globals.get('analyze_code') as DriverApi['analyzeCode'],
     defineSolution: pyodide.globals.get('define_solution') as DriverApi['defineSolution'],
     runCase: pyodide.globals.get('run_case') as DriverApi['runCase'],
+    prepareStress: pyodide.globals.get('prepare_stress') as DriverApi['prepareStress'],
+    runPrepared: pyodide.globals.get('run_prepared') as DriverApi['runPrepared'],
     runFree: pyodide.globals.get('run_free') as DriverApi['runFree'],
   };
 }
@@ -140,10 +148,39 @@ async function handleRun(request: RunRequest): Promise<void> {
   post({ id, type: 'done' });
 }
 
-type WorkerRequest = RunRequest | FreeRunRequest | AnalyzeRequest;
+/** Large cases, in order: each input is rebuilt and checked, `case-start` opens the service's per-case
+ *  timer, then the method runs. A rebuild failure ends the run. */
+async function handleStress(request: StressRunRequest): Promise<void> {
+  const { id, code, cases } = request;
+  const driver = await driverOrReportFailure(id);
+  if (driver === null) return;
+
+  post({ id, type: 'ready' });
+
+  const definitionError = driver.defineSolution(code);
+  if (definitionError !== '') {
+    post({ id, type: 'run-error', message: definitionError });
+    post({ id, type: 'done' });
+    return;
+  }
+
+  for (const [index, testCase] of cases.entries()) {
+    if (driver.prepareStress(buildStressSpec(request, testCase)) !== '') {
+      post({ id, type: 'run-error', message: STRESS_REBUILD_FAILED_MESSAGE });
+      break;
+    }
+    post({ id, type: 'case-start', index });
+    const outcome = JSON.parse(driver.runPrepared(testCase.isDigest)) as CaseOutcome;
+    post({ id, type: 'case', index, outcome });
+  }
+  post({ id, type: 'done' });
+}
+
+type WorkerRequest = RunRequest | FreeRunRequest | AnalyzeRequest | StressRunRequest;
 
 function handle(request: WorkerRequest): Promise<void> {
   if (!('kind' in request)) return handleRun(request);
+  if (request.kind === 'stress') return handleStress(request);
   return request.kind === 'free' ? handleFreeRun(request) : handleAnalyze(request);
 }
 

@@ -1,4 +1,5 @@
 import type { Comfort } from '../models/progress.model';
+import type { RepFacts } from './rep-facts';
 
 const ATTEMPTS_DIR = 'dsa/attempts';
 const HEADER_PREFIX = '# po-attempt: ';
@@ -23,6 +24,17 @@ export interface AttemptMeta {
   readonly rating: AttemptRating | null;
   readonly tests: string | null;
   readonly complexity: AttemptComplexity | null;
+  /** What the page saw and the rating it proposed; both or neither, written on a complete save only. */
+  readonly facts?: RepFacts;
+  readonly proposed?: AttemptRating;
+  /** The grader's bounds for the code, when it returned one for both axes; written on a complete save only. */
+  readonly graded?: AttemptGraded;
+}
+
+/** The bounds the Pro grader read from the learner's code. */
+export interface AttemptGraded {
+  readonly time: string;
+  readonly space: string;
 }
 
 /** A remote attempt read back: when it was saved, whether it is a finished rep, and the code
@@ -57,11 +69,18 @@ export function attemptPath(sessionDate: string, number: number, title: string):
 
 /** The header line, a newline, then the editor code verbatim. */
 export function buildAttemptFile(meta: AttemptMeta, savedAt: Date, code: string): string {
+  const isRated = meta.complete && meta.rating !== null;
+  const proposal = isRated && meta.facts !== undefined && meta.proposed !== undefined
+    ? { facts: meta.facts, proposed: meta.proposed }
+    : {};
+  const graded = meta.complete && meta.graded !== undefined ? { graded: meta.graded } : {};
   const header = JSON.stringify({
     complete: meta.complete,
     rating: meta.rating,
     tests: meta.tests,
     complexity: meta.complexity,
+    ...proposal,
+    ...graded,
     savedAt: savedAt.toISOString(),
   });
   return `${HEADER_PREFIX}${header}\n${code}`;

@@ -12,6 +12,14 @@ interface CodeLine {
   readonly isGap: boolean;
 }
 
+/** A note on a 1-based range of source lines; its text is drawn beside the first line. */
+export interface CodeMark {
+  readonly line: number;
+  readonly endLine: number;
+  readonly text: string;
+}
+
+const NO_MARKS: readonly string[] = [];
 const GAP_MARKER = '⋯';
 const ACTIVE_ROW_SELECTOR = '.code-line--active';
 
@@ -46,6 +54,14 @@ export class CodeViewerComponent implements AfterViewInit, AfterViewChecked {
   readonly code = input('');
   readonly rows = input<DisplayRow[] | undefined>(undefined);
   readonly activeRange = input<RowRange | null | undefined>(undefined);
+  /** Notes drawn right-aligned beside the first line of each range; none draws nothing. */
+  readonly marks = input<readonly CodeMark[]>([]);
+
+  private readonly marksByLine = computed(() => {
+    const byLine = new Map<number, readonly string[]>();
+    for (const { line, text } of this.marks()) byLine.set(line, [...(byLine.get(line) ?? NO_MARKS), text]);
+    return byLine;
+  });
 
   @ViewChild('codeEl') codeEl!: ElementRef<HTMLElement>;
 
@@ -79,6 +95,11 @@ export class CodeViewerComponent implements AfterViewInit, AfterViewChecked {
     if (!this.pendingScroll) return;
     this.pendingScroll = false;
     this.scrollToActive();
+  }
+
+  /** The notes whose range starts at this source line. */
+  marksAt(sourceLine: number | null): readonly string[] {
+    return sourceLine === null ? NO_MARKS : (this.marksByLine().get(sourceLine) ?? NO_MARKS);
   }
 
   isActive(index: number): boolean {

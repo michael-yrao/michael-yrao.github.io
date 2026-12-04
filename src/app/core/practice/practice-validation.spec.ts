@@ -1,4 +1,22 @@
-import { isPracticeProblem } from './practice-validation';
+import { PracticeProblem } from '../models/practice.model';
+import {
+  carryRatingRules,
+  carryStressBudget,
+  isPracticeProblem,
+  isValidStressBudget,
+  validRatingRules,
+} from './practice-validation';
+
+const GEN = 'def gen(rng, n, shape):\n    return [[rng.randint(0, 99) for _ in range(n)]]\n';
+const DIGEST = `sha256:${'a'.repeat(64)}`;
+
+function makeStressCase(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return { seed: 7, n: 5, expected: 203, inputHash: DIGEST, ...overrides };
+}
+
+function makeStress(caseOverrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return { gen: GEN, cases: [makeStressCase(caseOverrides)] };
+}
 
 function makeProblem(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -135,9 +153,86 @@ describe('isPracticeProblem', () => {
       isValid: false,
     },
     { name: 'unknown entry kind', value: makeProblem({ entry: { className: 'Solution', method: 'f', kind: 'stream' } }), isValid: false },
+    { name: 'a valid stress block', value: makeProblem({ stress: makeStress() }), isValid: true },
+    { name: 'a stress case with a shape and a plain expected', value: makeProblem({ stress: makeStress({ shape: 'sorted', expected: true }) }), isValid: true },
+    { name: 'an exempt stress block', value: makeProblem({ stress: { exempt: 'n is at most 8' } }), isValid: true },
+    { name: 'an exempt block with no reason', value: makeProblem({ stress: { exempt: '' } }), isValid: false },
+    { name: 'a stress block with no cases', value: makeProblem({ stress: { gen: GEN, cases: [] } }), isValid: false },
+    { name: 'a stress block with no gen', value: makeProblem({ stress: { cases: [makeStressCase()] } }), isValid: false },
+    { name: 'a stress case with a malformed inputHash', value: makeProblem({ stress: makeStress({ inputHash: 'sha256:abc' }) }), isValid: false },
+    { name: 'a stress case with a non-integer n', value: makeProblem({ stress: makeStress({ n: 1.5 }) }), isValid: false },
+    { name: 'a stress case with an object expected', value: makeProblem({ stress: makeStress({ expected: [1] }) }), isValid: false },
+    { name: 'a digest expected under exact', value: makeProblem({ compare: 'exact', stress: makeStress({ expected: DIGEST }) }), isValid: true },
+    { name: 'a digest expected under unordered', value: makeProblem({ stress: makeStress({ expected: DIGEST }) }), isValid: false },
+    { name: 'a digest expected with a tolerance', value: makeProblem({ compare: 'exact', tolerance: 1e-5, stress: makeStress({ expected: DIGEST }) }), isValid: false },
   ];
 
   it.each(rows)('$name', ({ value, isValid }) => {
     expect(isPracticeProblem(value)).toBe(isValid);
+  });
+});
+
+describe('stress budget', () => {
+  it.each([
+    { name: 'absent', budget: undefined, isValid: true },
+    { name: 'positive', budget: 3000, isValid: true },
+    { name: 'zero', budget: 0, isValid: false },
+    { name: 'a string', budget: '3000', isValid: false },
+  ])('isValidStressBudget: $name is valid: $isValid', ({ budget, isValid }) => {
+    expect(isValidStressBudget(budget)).toBe(isValid);
+  });
+
+  const withStress = makeProblem({ stress: makeStress() }) as unknown as PracticeProblem;
+  const without = makeProblem() as unknown as PracticeProblem;
+
+  it('carries the budget onto a problem with stress', () => {
+    const [carried] = carryStressBudget([withStress], 3000);
+
+    expect(carried.stressBudgetMs).toBe(3000);
+    expect(carried.stress).toBeDefined();
+  });
+
+  it('drops the stress block when the payload has no budget', () => {
+    const [carried] = carryStressBudget([withStress], undefined);
+
+    expect(carried.stress).toBeUndefined();
+    expect(carried.stressBudgetMs).toBeUndefined();
+  });
+
+  it('returns a problem without stress as it is', () => {
+    expect(carryStressBudget([without], 3000)[0]).toBe(without);
+  });
+});
+
+describe('validRatingRules', () => {
+  const VALID = [
+    { fact: 'solutionViewed', rating: 'blank' },
+    { fact: 'wrongRuns', min: 2, rating: 'shaky' },
+  ];
+
+  it.each([
+    { name: 'a valid list', value: VALID, expected: VALID },
+    { name: 'an unknown fact', value: [{ fact: 'typos', rating: 'shaky' }], expected: undefined },
+    { name: 'min on a boolean fact', value: [{ fact: 'hintShown', min: 1, rating: 'shaky' }], expected: undefined },
+    { name: 'a count fact without min', value: [{ fact: 'wrongRuns', rating: 'shaky' }], expected: undefined },
+    { name: 'an unknown rating', value: [{ fact: 'hintShown', rating: 'great' }], expected: undefined },
+    { name: 'an empty list', value: [], expected: [] },
+  ])('$name', ({ value, expected }) => {
+    expect(validRatingRules(value)).toEqual(expected);
+  });
+});
+
+describe('carryRatingRules', () => {
+  const RULES = [{ fact: 'hintShown', rating: 'shaky' }] as const;
+  const problems = [makeProblem() as unknown as PracticeProblem, makeProblem({ number: 91 }) as unknown as PracticeProblem];
+
+  it.each([
+    { name: 'payload rules are copied onto each problem', rules: validRatingRules(RULES) },
+    { name: 'malformed rules are dropped, leaving the problems as they are', rules: validRatingRules([{ fact: 'typos' }]) },
+  ])('$name', ({ rules }) => {
+    const carried = carryRatingRules(problems, rules);
+
+    expect(carried.map((problem) => problem.ratingRules)).toEqual(problems.map(() => rules));
+    if (rules === undefined) expect(carried).toBe(problems);
   });
 });

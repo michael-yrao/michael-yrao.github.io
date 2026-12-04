@@ -48,7 +48,7 @@
         }
       </label>
       @if (row.reveal; as reveal) {
-        <p class="rep__mark" [class.rep__mark--miss]="!reveal.isMatch"><app-icon [name]="reveal.isMatch ? 'check' : 'x'" [size]="14" [label]="reveal.mark" />@if (reveal.expected) { {{ reveal.expected }}}<span class="rep__source" [attr.title]="reveal.sourceLabel"><app-icon [name]="reveal.sourceIcon" [size]="14" [label]="reveal.sourceLabel" /></span></p>
+        <p class="rep__mark" [class.rep__mark--miss]="!reveal.isMatch"><app-icon [name]="reveal.isMatch ? 'check' : 'x'" [size]="14" [label]="reveal.mark" />@if (reveal.expected) { {{ reveal.expected }}}@if (reveal.source; as source) {<span class="rep__source" role="img" [attr.aria-label]="source.label" [attr.title]="source.label"><app-icon [name]="source.icon" [size]="14" /></span>}</p>
         @if (reveal.why) {
           <p class="rep__ref-why">{{ reveal.why }}</p>
         }
@@ -70,10 +70,17 @@
           [value]="option.rating"
           [disabled]="!isChecked()"
           [checked]="rating() === option.rating"
-          (change)="rating.set(option.rating)"
+          (change)="pickRating(option.rating)"
         />
         <app-comfort-mark [comfort]="option.comfort" label="" />
         <span>{{ option.label }}</span>
+        @if (factMark(); as mark) {
+          @if (mark.rating === option.rating) {
+            <span class="rep__fact" role="img" [attr.aria-label]="mark.label" [attr.title]="mark.label">
+              <app-icon [name]="mark.icon" [size]="14" />@if (mark.count !== null) {{{ mark.count }}}
+            </span>
+          }
+        }
       </label>
     }
   </fieldset>

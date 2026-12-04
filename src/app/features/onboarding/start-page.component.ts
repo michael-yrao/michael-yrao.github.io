@@ -20,8 +20,12 @@ import {
   OnboardingService,
   OnboardingStep,
 } from '../../core/onboarding/onboarding.service';
+import { PriorProblem } from '../../core/prior/prior-list';
+import { DEFAULT_BRANCH, RepoRef } from '../../core/services/github-file.service';
+import { PracticeService } from '../../core/services/practice.service';
 import { addDaysISO, todayLocalISO } from '../../core/utils/local-date';
 import { IconComponent } from '../../shared/components/icon/icon.component';
+import { PriorPanelComponent } from '../../shared/components/prior-panel/prior-panel.component';
 
 type StepMark = 'done' | 'active' | 'pending';
 
@@ -79,6 +83,15 @@ const FAILURE_TEXT: Readonly<Record<OnboardingFailure, string>> = {
   other: 'Something went wrong talking to GitHub. Try again.',
 };
 
+const PROCEED_LABEL_NONE = 'Skip';
+const PROCEED_LABEL_SOME = 'Build my first week';
+
+/** The learner's repo as a ref on the default branch; null for an absent or malformed slug. */
+function refOfSlug(slug: string | null): RepoRef | null {
+  const [owner, repo] = slug?.split('/') ?? [];
+  return owner && repo ? { owner, repo, branch: DEFAULT_BRANCH } : null;
+}
+
 const START_PATH = '/start';
 const HOME_PATH = '/';
 const RESUME_PARAM = 'resume';
@@ -89,7 +102,7 @@ const NEXT_PARAM = 'next';
   selector: 'app-start-page',
   templateUrl: './start-page.component.html',
   styleUrl: './start-page.component.scss',
-  imports: [IconComponent],
+  imports: [IconComponent, PriorPanelComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class StartPageComponent implements OnInit {
@@ -99,6 +112,7 @@ export class StartPageComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly http = inject(HttpClient);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly practice = inject(PracticeService);
 
   protected readonly targets = TARGET_OPTIONS;
   protected readonly today = todayLocalISO();
@@ -124,6 +138,18 @@ export class StartPageComponent implements OnInit {
   protected readonly startDate = computed(() => this.startDateChoice() ?? this.today);
   protected readonly canSubmit = computed(
     () => this.name().trim() !== '' && this.target() !== null,
+  );
+  /** The four-question form was submitted; the "Solved any already?" step shows instead of it. */
+  protected readonly isPriorStep = signal(false);
+  protected readonly marked = signal<readonly number[]>([]);
+  protected readonly proceedLabel = computed(() =>
+    this.marked().length > 0 ? PROCEED_LABEL_SOME : PROCEED_LABEL_NONE,
+  );
+  /** Every problem in the practice contract, ascending; empty until the contract loads. */
+  protected readonly priorProblems = computed<readonly PriorProblem[]>(() =>
+    (this.practice.data()?.problems ?? [])
+      .map(({ number, title, url }) => ({ number, title, url }))
+      .sort((a, b) => a.number - b.number),
   );
   protected readonly runUrl = computed(
     () => `${GITHUB_URL_BASE}${this.onboarding.repoSlug()}${BUILD_RUN_URL_TAIL}`,
@@ -229,8 +255,16 @@ export class StartPageComponent implements OnInit {
     this.target.set(value);
   }
 
-  protected submitIntake(event: Event): void {
+  /** The four-question form's submit: moves on to the prior step and loads the problem list for it. */
+  protected showPriorStep(event: Event): void {
     event.preventDefault();
+    if (!this.canSubmit()) return;
+    const ref = refOfSlug(this.onboarding.repoSlug());
+    if (ref !== null) this.practice.load(ref);
+    this.isPriorStep.set(true);
+  }
+
+  protected submitIntake(): void {
     const target = this.target();
     if (!this.canSubmit() || target === null) return;
     void this.onboarding.submitIntake({
@@ -238,6 +272,7 @@ export class StartPageComponent implements OnInit {
       target,
       timezone: this.timezone(),
       startDate: this.startDate(),
+      prior: this.marked(),
     });
   }
 

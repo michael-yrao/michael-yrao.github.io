@@ -3,7 +3,7 @@ import { catchError, map, of } from 'rxjs';
 
 import { contractVersionProblem } from '../contracts/contract-version';
 import { PRACTICE_SCHEMA_VERSION, PracticeData, PracticeProblem } from '../models/practice.model';
-import { isPracticeProblem } from '../practice/practice-validation';
+import { carryRatingRules, carryStressBudget, isPracticeProblem, isValidStressBudget, validRatingRules } from '../practice/practice-validation';
 import { ContractSource, fetchWithAuthorFallback$, isAuthorFallbackOf } from './author-fallback';
 import {
   CONTENT_REPO,
@@ -23,7 +23,7 @@ const MALFORMED_CONTRACT_MESSAGE =
 
 /** Unvalidated JSON as it comes off the wire — everything is checked in `invalidReason`
  *  before anything downstream trusts it as a `PracticeData`. */
-type RawPracticePayload = { schemaVersion?: unknown; problems?: unknown } | null;
+type RawPracticePayload = { schemaVersion?: unknown; problems?: unknown; stressBudgetMs?: unknown } | null;
 
 /**
  * Fetches cse-progress's practice contract (`dashboard/practice.json`) from the viewer's repo
@@ -98,7 +98,10 @@ export class PracticeService {
           return;
         }
 
-        this.data.set(result.body as PracticeData);
+        const payload = result.body as PracticeData;
+        const ratingRules = validRatingRules(payload.ratingRules);
+        const problems = carryRatingRules(carryStressBudget(payload.problems, payload.stressBudgetMs), ratingRules);
+        this.data.set({ ...payload, ratingRules, problems });
         this.source.set(result.source);
         this.status.set('ready');
       });
@@ -156,6 +159,7 @@ export class PracticeService {
     const versionProblem = contractVersionProblem(result, PRACTICE_SCHEMA_VERSION, PRACTICE_WHAT);
     if (versionProblem) return versionProblem;
     if (!Array.isArray(result.problems)) return MALFORMED_CONTRACT_MESSAGE;
+    if (!isValidStressBudget(result.stressBudgetMs)) return MALFORMED_CONTRACT_MESSAGE;
 
     const badIndex = result.problems.findIndex((problem) => !isPracticeProblem(problem));
     if (badIndex !== -1) return this.malformedProblemMessage(result.problems[badIndex], badIndex);

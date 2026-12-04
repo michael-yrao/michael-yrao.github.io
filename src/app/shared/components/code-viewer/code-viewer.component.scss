@@ -74,6 +74,16 @@
     color: var(--color-accent);
   }
 
+  // A grader note: pushed to the right edge of the row, in the muted code-label style.
+  &__mark {
+    margin-inline-start: auto;
+    padding-inline-start: var(--space-md);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--color-text-muted);
+    white-space: nowrap;
+  }
+
   &__content {
     font-family: var(--font-mono);
     font-feature-settings: "liga" 0, "calt" 0;

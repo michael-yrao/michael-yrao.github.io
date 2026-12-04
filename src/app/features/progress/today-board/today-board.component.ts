@@ -312,6 +312,14 @@ export class TodayBoardComponent {
     return this.boardRowsByDate().get(day.date) ?? [];
   });
 
+  /** A row on screen (the selected day, or the expanded week) is a 📍 placement row, so the key shows. */
+  protected readonly hasPlacementRow = computed(() => {
+    if (!this.isWeekBodyShown()) return false;
+    const selected = this.selectedDay();
+    const shown = this.expanded() ? this.days() : selected === null ? [] : [selected];
+    return shown.some((day) => day.items.some((item) => item.kind === 'placement'));
+  });
+
   private readonly selectedDayCounts = computed(() => countRows(this.selectedDayRows()));
   readonly doneCount = computed(() => this.selectedDayCounts().done);
   readonly totalCount = computed(() => this.selectedDayCounts().total);

@@ -1,7 +1,7 @@
 import { Codec, PracticeCase } from '../../core/models/practice.model';
 import { isAnyOf } from '../../core/practice/compare';
 import { LEARNER_FILE } from '../../core/runner/python-driver';
-import { CaseResult, CaseVerdict } from '../../core/runner/runner.model';
+import { CaseResult, CaseVerdict, LargeCase } from '../../core/runner/runner.model';
 
 /** A row's mark is a word: the screen draws it as an icon and reads the word aloud. */
 export const PASS_MARK = 'pass';
@@ -20,6 +20,10 @@ const VERDICT_WORDS: Readonly<Partial<Record<CaseVerdict, string>>> = {
 export interface ResultRow {
   readonly index: number;
   readonly isPass: boolean;
+  /** The tab's name: `Case 3`, or `Large · n = 100000` (plus ` · shape`) for a large case. */
+  readonly label: string;
+  /** A large case shows its label only: no input, expected or got. */
+  readonly isLarge: boolean;
   readonly mark: string;
   /** Status word beside the mark; null for a plain pass or fail. */
   readonly word: string | null;
@@ -85,6 +89,10 @@ function formatExpected(value: unknown, format: (value: unknown) => string): str
   return format(value);
 }
 
+function largeLabel({ n, shape }: LargeCase): string {
+  return shape === undefined ? `Large · n = ${n}` : `Large · n = ${n} · ${shape}`;
+}
+
 export function toResultRow(
   result: CaseResult,
   cases: readonly PracticeCase[],
@@ -94,14 +102,17 @@ export function toResultRow(
   const formatValue = resultCodec === 'number-inf' ? toInfJson : toJson;
   const format = (value: unknown): string => formatExpected(value, formatValue);
   const isPass = result.verdict === 'pass';
+  const isLarge = result.large !== undefined;
   return {
     index: result.index,
     isPass,
+    label: result.large ? largeLabel(result.large) : `Case ${result.index + 1}`,
+    isLarge,
     mark: isPass ? PASS_MARK : FAIL_MARK,
     word: VERDICT_WORDS[result.verdict] ?? null,
     input: testCase ? inputText(testCase) : '',
     expected: testCase ? format(testCase.expected) : '',
-    got: gotText(result, format),
+    got: isLarge ? null : gotText(result, format),
     errorMessage: errorText(result),
     stdout: result.outcome?.stdout ?? '',
   };

@@ -16,9 +16,11 @@ export const PYTHON_DRIVER = String.raw`
 import builtins
 import collections
 import contextlib
+import hashlib
 import io
 import json
 import linecache
+import random
 import sys
 import traceback
 
@@ -644,24 +646,100 @@ def _to_json(value):
         return False, None
 
 
-def run_case(case_spec_json):
+def _ok(has_json, got_json, got_repr, stdout):
+    return {"status": "ok", "hasJson": has_json, "gotJson": got_json, "gotRepr": got_repr, "stdout": stdout}
+
+
+def _summarize_value(comparable, stdout):
+    has_json, got_json = _to_json(comparable)
+    return _ok(has_json, got_json, _repr(comparable), stdout)
+
+
+def _run(make_spec, summarize):
     out = io.StringIO()
     try:
-        spec = json.loads(case_spec_json)
+        spec = make_spec()
         with contextlib.redirect_stdout(out):
             comparable = _comparable(spec)
     except RecursionError as error:
         return json.dumps(_error("recursion", error, out))
     except BaseException as error:
         return json.dumps(_error("exception", error, out))
+    return json.dumps(summarize(comparable, out.getvalue()))
+
+
+def run_case(case_spec_json):
+    return _run(lambda: json.loads(case_spec_json), _summarize_value)
+
+
+# Large cases: a seeded generator builds the input, and the input and the result are checked by digest.
+
+STRESS_DIGEST_PREFIX = "sha256:"
+STRESS_GEN_NAME = "gen"
+_STRESS_GEN_FILENAME = "stress_gen.py"
+_STRESS_REPR_LIMIT = 80
+_STRESS_REBUILD_FAILED = "rebuild-failed"
+_prepared_stress = {}
+
+
+def stress_digest(value):
+    """sha256:<hex> of the value's canonical JSON: the form inputHash and a digest expected take."""
+    canonical = json.dumps(value, sort_keys=True, separators=(",", ":"))
+    return STRESS_DIGEST_PREFIX + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _as_json_value(value):
+    try:
+        return json.loads(json.dumps(value, allow_nan=False))
+    except (TypeError, ValueError):
+        return value
+
+
+def _short(text):
+    return text if len(text) <= _STRESS_REPR_LIMIT else text[:_STRESS_REPR_LIMIT] + "..."
+
+
+def _stress_args(stress):
+    namespace = {}
+    exec(compile(stress["gen"], _STRESS_GEN_FILENAME, "exec"), namespace)
+    args = namespace[STRESS_GEN_NAME](random.Random(stress["seed"]), stress["n"], stress.get("shape"))
+    return json.loads(json.dumps(args))
+
+
+def prepare_stress(stress_json):
+    # Builds one large case's input and keeps it for run_prepared; returns "" on success.
+    stress = json.loads(stress_json)
+    try:
+        args = _stress_args(stress)
+    except Exception:
+        return _STRESS_REBUILD_FAILED
+    if stress_digest(args) != stress["inputHash"]:
+        return _STRESS_REBUILD_FAILED
+    _prepared_stress["spec"] = {**stress, "args": args}
+    return ""
+
+
+def _is_scalar(value):
+    return value is None or isinstance(value, (bool, int, float, str))
+
+
+def _summarize_large_value(comparable, stdout):
+    # A large result is sent back only when it is one scalar; anything bigger is shown by its repr.
+    if not _is_scalar(comparable):
+        return _ok(False, None, _short(_repr(comparable)), stdout)
     has_json, got_json = _to_json(comparable)
-    return json.dumps(
-        {
-            "status": "ok",
-            "hasJson": has_json,
-            "gotJson": got_json,
-            "gotRepr": _repr(comparable),
-            "stdout": out.getvalue(),
-        }
-    )
+    return _ok(has_json, got_json, _short(_repr(comparable)), stdout)
+
+
+def _summarize_digest(comparable, stdout):
+    try:
+        digest = stress_digest(_as_json_value(comparable))
+    except (TypeError, ValueError):
+        return _ok(False, None, _short(_repr(comparable)), stdout)
+    return _ok(True, digest, _short(_repr(comparable)), stdout)
+
+
+def run_prepared(is_digest):
+    summarize = _summarize_digest if is_digest else _summarize_large_value
+    return _run(lambda: _prepared_stress["spec"], summarize)
 `;

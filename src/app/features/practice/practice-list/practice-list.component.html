@@ -4,7 +4,32 @@
     @if (isAuthorFallback()) {
       <span po-meta class="practice-list__count practice-list__fallback">author's problem set</span>
     }
+    @if (ownRepoRef()) {
+      <button po-meta type="button" class="po-btn po-btn--ghost po-btn--sm practice-list__prior" (click)="openPrior()">Solved before…</button>
+    }
   </app-page-header>
+  <app-modal [isOpen]="isPriorOpen()" heading="Solved any already?" (closed)="closePrior()">
+    @if (isPriorOpen()) {
+      <div class="practice-list__prior-body">
+        @if (isPriorReady()) {
+          <app-prior-panel [problems]="priorProblems()" [base]="priorBase()" (marked)="priorMarked.set($event)" />
+        }
+        @if (isPriorFailed()) {
+          <p class="practice-list__message">Something went wrong talking to GitHub. Try again.</p>
+        }
+        @if (isPriorReady()) {
+          <button
+            type="button"
+            class="po-btn po-btn--icon practice-list__save"
+            aria-label="Save"
+            title="Save"
+            [disabled]="!canSavePrior()"
+            (click)="savePrior()"
+          ><app-icon name="check" [size]="16" /></button>
+        }
+      </div>
+    }
+  </app-modal>
   <app-library-subnav [sections]="sections" ariaLabel="Practice sections"></app-library-subnav>
 
   @if (message(); as text) {

@@ -20,6 +20,27 @@ $row-mark-width: 28px;
 
 .practice-list__fallback { margin-left: var(--space-sm); }
 
+.practice-list__prior {
+  margin-left: var(--space-sm);
+  padding: 0;
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--color-accent);
+
+  &:hover, &:focus-visible { color: var(--color-accent); text-decoration: underline; outline: none; }
+}
+
+.practice-list__prior-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.practice-list__save {
+  align-self: flex-end;
+  color: var(--color-accent);
+}
+
 .practice-list__count {
   font-family: var(--font-mono);
   font-size: 0.8rem;

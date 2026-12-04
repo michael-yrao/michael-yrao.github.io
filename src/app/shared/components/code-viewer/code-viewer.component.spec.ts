@@ -78,6 +78,18 @@ describe('CodeViewerComponent', () => {
     expect(fixture.nativeElement.querySelectorAll('.code-line--active').length).toBe(0);
   });
 
+  it.each([
+    { name: 'a multi-line range gets its note on the first line only', marks: [{ line: 2, endLine: 3, text: 'loop costs n' }], expected: ['', 'loop costs n', ''] },
+    { name: 'no marks draws nothing', marks: [], expected: ['', '', ''] },
+  ])('marks, $name', ({ marks, expected }) => {
+    const fixture = createFixture({ code: 'a = 1\nfor x in xs:\n    b = 2' });
+    fixture.componentRef.setInput('marks', marks);
+    fixture.detectChanges();
+
+    const lines = Array.from(fixture.nativeElement.querySelectorAll('.code-line')) as HTMLElement[];
+    expect(lines.map((line) => line.querySelector('.code-line__mark')?.textContent?.trim() ?? '')).toEqual(expected);
+  });
+
   it('does not throw when scrollIntoView is unavailable (jsdom)', () => {
     const fixture = createFixture({ rows: makeRows(), activeRange: { start: 2, end: 2 } });
     expect(() => fixture.detectChanges()).not.toThrow();

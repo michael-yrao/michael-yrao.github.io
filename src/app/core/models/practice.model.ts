@@ -122,6 +122,36 @@ export interface LineFigure {
 
 export type PracticeFigure = GraphFigure | GridFigure | BarsFigure | LineFigure;
 
+/** `sha256:` and 64 lowercase hex digits: the form a stress case's `inputHash` and a digest `expected` take. */
+export const STRESS_DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
+
+export function isStressDigest(value: unknown): value is string {
+  return typeof value === 'string' && STRESS_DIGEST_PATTERN.test(value);
+}
+
+/** One large case: the generator rebuilds its input from `seed`, `n` and `shape`; `inputHash` proves the
+ *  rebuilt input is the authored one. `expected` is a plain value, or a digest of the result. */
+export interface StressCase {
+  readonly seed: number;
+  readonly n: number;
+  readonly shape?: string;
+  readonly expected: number | string | boolean;
+  readonly inputHash: string;
+}
+
+/** Large cases: Python source defining `gen(rng, n, shape)`, and the cases it builds. */
+export interface StressRun {
+  readonly gen: string;
+  readonly cases: readonly StressCase[];
+}
+
+/** A problem with no large case, and why (a small-n problem where exponential is intended). */
+export interface StressExempt {
+  readonly exempt: string;
+}
+
+export type PracticeStress = StressRun | StressExempt;
+
 export interface PracticeProblem {
   readonly number: number;
   readonly title: string;
@@ -144,10 +174,47 @@ export interface PracticeProblem {
   /** Optional: absent or null when the problem has no example diagram. */
   readonly figure?: PracticeFigure | null;
   readonly cases: readonly PracticeCase[];
+  /** Optional large timed cases; dropped on load when the payload has no `stressBudgetMs`. */
+  readonly stress?: PracticeStress;
+  /** The per-large-case time budget, carried from the payload's `stressBudgetMs` onto a problem with `stress`. */
+  readonly stressBudgetMs?: number;
+  /** The payload's `ratingRules`, carried onto each problem; absent means no rating is pre-selected. */
+  readonly ratingRules?: readonly RatingRule[];
+}
+
+/** The facts a rep records; a boolean fact holds when true, a count fact when it reaches a rule's `min`. */
+export type RepFactName = 'solutionViewed' | 'hintShown' | 'wrongRuns' | 'tooSlowRuns';
+
+/** One row of `ratingRules`: when `fact` holds (a count fact: at least `min`), `rating` is proposed. */
+export interface RatingRule {
+  readonly fact: RepFactName;
+  readonly rating: 'clean' | 'shaky' | 'blank';
+  readonly min?: number;
 }
 
 export interface PracticeData {
   readonly schemaVersion: number;
   readonly generatedAt: string;
+  /** Absent in older payloads: nothing is pre-selected. */
+  readonly ratingRules?: readonly RatingRule[];
+  /** Absent in older payloads: every `stress` block is then ignored. */
+  readonly stressBudgetMs?: number;
   readonly problems: readonly PracticeProblem[];
+}
+
+/** The large cases of a full run, with their generator and time budget. */
+export interface StressPlan extends StressRun {
+  readonly budgetMs: number;
+}
+
+/** The large part of a full run of `problem`; null without a runnable `stress` block and a budget. */
+export function stressPlanOf(problem: PracticeProblem): StressPlan | null {
+  const { stress, stressBudgetMs } = problem;
+  if (stress === undefined || 'exempt' in stress || stressBudgetMs === undefined) return null;
+  return { gen: stress.gen, cases: stress.cases, budgetMs: stressBudgetMs };
+}
+
+/** How many large cases a full run of `problem` includes. */
+export function stressCountOf(problem: PracticeProblem): number {
+  return stressPlanOf(problem)?.cases.length ?? 0;
 }

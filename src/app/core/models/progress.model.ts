@@ -221,7 +221,7 @@ export interface ScheduleItem {
   url?: string | null;
   done: boolean;
   tags?: string[];
-  kind?: 'rep' | 'new' | 'probe' | 'complexity' | 'primer';
+  kind?: 'rep' | 'new' | 'probe' | 'complexity' | 'primer' | 'placement';
   endComfort?: Comfort | null;
   endNote?: string | null;
   nextReview?: string | null;

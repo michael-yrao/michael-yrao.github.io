@@ -66,9 +66,9 @@
         </div>
         <div id="practice-problem-body" [hidden]="!isProblemOpen()">
           @if (isShowingCode()) {
-            <app-code-viewer [code]="passedCode()" />
+            <app-code-viewer [code]="passedCode()" [marks]="gradeMarks()" />
           } @else {
-            <app-practice-description [problem]="problem()" [meta]="meta()" [solutionLink]="solutionLink()" />
+            <app-practice-description [problem]="problem()" [meta]="meta()" [solutionLink]="solutionLink()" (hintShown)="recordHint()" />
           }
         </div>
       </div>
@@ -95,7 +95,7 @@
 
         <div class="practice__work" [class.practice__work--code-closed]="!isCodeOpen()" [style.--output-share]="outputShare()">
           @if (isCompleting()) {
-            <app-complete-rep-panel class="practice__rep" [choices]="repChoices()" [legend]="repLegend()" [reference]="reference()" [inferred]="inferred()" [pool]="bigO.pool()" (saved)="completeRep($event)" (closed)="isCompleting.set(false)" />
+            <app-complete-rep-panel class="practice__rep" [choices]="repChoices()" [legend]="repLegend()" [reference]="reference()" [proposal]="proposal()" [grade]="gradeOutcome()" (checked)="onChecked($event)" (saved)="completeRep($event)" (closed)="isCompleting.set(false)" />
           } @else {
             <!-- The solution tabs are the pane's name; only the chevron folds the editor. -->
             <div class="practice__pane-bar practice__pane-bar--tabs">

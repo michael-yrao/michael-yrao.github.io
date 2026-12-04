@@ -13,10 +13,11 @@ import { WORKER_API_URL } from '../../../core/data/site-links';
 import { createMemoryStorage } from '../../../core/memory-storage.testing';
 import { PracticeData, PracticeProblem } from '../../../core/models/practice.model';
 import { PythonRunnerService } from '../../../core/runner/python-runner.service';
-import { RunState } from '../../../core/runner/runner.model';
+import { CaseVerdict, RunState } from '../../../core/runner/runner.model';
 import { CONTENT_REPO } from '../../../core/services/github-file.service';
 import { PracticeService } from '../../../core/services/practice.service';
 import { BigOService } from '../../../core/services/big-o.service';
+import { ComplexityAnalyzerService } from '../../../core/services/complexity-analyzer.service';
 import { ShowcaseService } from '../../../core/services/showcase.service';
 import { TodaySessionService } from '../../../core/today-session/today-session.service';
 import { CodeEditorComponent } from '../../../shared/components/code-editor/code-editor.component';
@@ -53,7 +54,7 @@ const PROBLEM: PracticeProblem = {
   ],
 };
 
-function runOf(verdicts: readonly ('pass' | 'fail')[]): RunState {
+function runOf(verdicts: readonly CaseVerdict[]): RunState {
   return {
     status: 'done',
     runError: null,
@@ -67,6 +68,9 @@ function runOf(verdicts: readonly ('pass' | 'fail')[]): RunState {
 
 const setTextSpy = vi.fn();
 const runSpy = vi.fn();
+const analyzeSpy = vi.fn();
+const analyzerLoadSpy = vi.fn();
+const analyzerModules = signal<readonly { name: string; source: string }[] | null>(null);
 
 @Component({ selector: 'app-code-editor', template: '' })
 class StubEditorComponent {
@@ -89,13 +93,14 @@ function render(
   extraProviders: readonly Provider[] = [],
   entry: object | null = REFERENCE_ENTRY,
   routeNumber = '90',
+  problemOverrides: Partial<PracticeProblem> = {},
 ): {
   fixture: ComponentFixture<PracticePageComponent>;
   httpMock: HttpTestingController;
 } {
   const params = convertToParamMap({ number: routeNumber });
   const query = convertToParamMap({});
-  const problem: PracticeProblem = { ...PROBLEM, number: Number(routeNumber) };
+  const problem: PracticeProblem = { ...PROBLEM, number: Number(routeNumber), ...problemOverrides };
   const data: PracticeData = { schemaVersion: 1, generatedAt: '2026-10-01', problems: [problem] };
   TestBed.configureTestingModule({
     imports: [PracticePageComponent],
@@ -121,7 +126,8 @@ function render(
         provide: BigOService,
         useValue: { status: signal('ready'), load: vi.fn(), pool: () => POOL, entryFor: () => entry },
       },
-      { provide: PythonRunnerService, useValue: { run: runSpy } },
+      { provide: PythonRunnerService, useValue: { run: runSpy, analyze: analyzeSpy } },
+      { provide: ComplexityAnalyzerService, useValue: { load: analyzerLoadSpy, modules: analyzerModules } },
       {
         provide: ActivatedRoute,
         useValue: { paramMap: of(params), queryParamMap: of(query), snapshot: { paramMap: params, queryParamMap: query } },
@@ -165,8 +171,8 @@ function headerOf(content: string): unknown {
   return JSON.parse(content.split('\n', 1)[0].replace('# po-attempt: ', ''));
 }
 
-/** The open complete-rep panel: both bounds with a why, Check, a rating, Save rep. */
-function rateAndSave(fixture: ComponentFixture<PracticePageComponent>): void {
+/** The open complete-rep panel: both bounds with a why, then Check. */
+function fillAndCheck(fixture: ComponentFixture<PracticePageComponent>): void {
   const root: HTMLElement = fixture.nativeElement;
   const rows = Array.from(root.querySelectorAll('.rep__row'));
   const chipIn = (row: Element, label: string): HTMLButtonElement =>
@@ -180,6 +186,12 @@ function rateAndSave(fixture: ComponentFixture<PracticePageComponent>): void {
   fixture.detectChanges();
   buttonByText(root, 'Check')!.click();
   fixture.detectChanges();
+}
+
+/** The open complete-rep panel: both bounds with a why, Check, a rating, Save rep. */
+function rateAndSave(fixture: ComponentFixture<PracticePageComponent>): void {
+  const root: HTMLElement = fixture.nativeElement;
+  fillAndCheck(fixture);
   root.querySelector<HTMLInputElement>('input[type="radio"]')!.click();
   fixture.detectChanges();
   buttonByText(root, 'Save rep')!.click();
@@ -192,6 +204,9 @@ describe('PracticePageComponent save to GitHub', () => {
     vi.stubGlobal('localStorage', createMemoryStorage());
     setTextSpy.mockClear();
     runSpy.mockReset();
+    analyzeSpy.mockReset();
+    analyzerLoadSpy.mockReset();
+    analyzerModules.set(null);
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -302,6 +317,23 @@ describe('PracticePageComponent save to GitHub', () => {
   });
 
   it.each([
+    { name: 'every small and large case passed', verdicts: ['pass', 'pass', 'pass', 'pass', 'pass'], isSample: false, isOpen: true },
+    { name: 'the large cases missing from the tally', verdicts: ['pass', 'pass', 'pass'], isSample: false, isOpen: false },
+    { name: 'a large case that timed out', verdicts: ['pass', 'pass', 'pass', 'pass', 'time-limit'], isSample: false, isOpen: false },
+    { name: 'a sample run that passed', verdicts: ['pass', 'pass'], isSample: true, isOpen: false },
+  ] as const)('a problem with large cases, $name: the complete-rep panel opens is $isOpen', ({ verdicts, isSample, isOpen }) => {
+    signIn(OWNER);
+    runSpy.mockReturnValue(of(runOf(verdicts)));
+    const stress = { gen: 'g', cases: [{ seed: 1, n: 9, expected: 1, inputHash: `sha256:${'a'.repeat(64)}` }, { seed: 2, n: 9, expected: 1, inputHash: `sha256:${'a'.repeat(64)}` }] };
+    const { fixture } = render([], REFERENCE_ENTRY, '90', { stress, stressBudgetMs: 3000 });
+
+    clickRun(fixture, isSample);
+    fixture.detectChanges();
+
+    expect((fixture.nativeElement as HTMLElement).querySelector('app-complete-rep-panel') !== null).toBe(isOpen);
+  });
+
+  it.each([
     { name: 'no entry', entry: null, time: POOL, space: POOL, legend: [] },
     { name: 'an entry without choices', entry: REFERENCE_ENTRY, time: POOL, space: POOL, legend: [] },
     {
@@ -359,6 +391,80 @@ describe('PracticePageComponent save to GitHub', () => {
     fixture.detectChanges();
 
     expect(root.querySelector('a.hint__solution') !== null).toBe(isShown);
+  });
+
+  it.each([
+    { tier: 'pro', analyzes: 1, grades: 1 },
+    { tier: 'free', analyzes: 0, grades: 0 },
+  ])('on the $tier tier the analyzer runs $analyzes time(s) after a pass and Check sends $grades grade request(s)', async ({ tier, analyzes, grades }) => {
+    signIn(OWNER);
+    analyzerModules.set([{ name: 'm', source: 'x = 1' }]);
+    runSpy.mockReturnValue(of(runOf(['pass', 'pass', 'pass'])));
+    analyzeSpy.mockReturnValue(of({ time: 'O(n)', space: 'O(1)' }));
+    const { fixture, httpMock } = render();
+    await tick();
+    httpMock.expectOne(`${WORKER_API_URL}practice/latest`).flush({}, { status: 404, statusText: 'none' });
+    httpMock.expectOne(`${WORKER_API_URL}practice/tier`).flush({ tier });
+    await tick();
+    fixture.detectChanges();
+
+    clickRun(fixture, false);
+    expect(analyzeSpy).toHaveBeenCalledTimes(analyzes);
+    expect(analyzerLoadSpy).toHaveBeenCalledTimes(analyzes);
+    fillAndCheck(fixture);
+    await tick(); // the token arrives before the request
+
+    const requests = httpMock.match(`${WORKER_API_URL}practice/grade`);
+    expect(requests.length).toBe(grades);
+    if (grades > 0) {
+      expect(requests[0].request.body).toMatchObject({
+        entry: 'subsetsWithDup',
+        stated: { time: 'O(n)', space: 'O(1)', whyTime: WHY, whySpace: WHY },
+        reference: REFERENCE_ENTRY,
+        analyzer: { time: 'O(n)', space: 'O(1)' },
+        pool: POOL,
+      });
+      requests[0].flush({ time: { bound: 'O(n)', notes: [] }, space: { bound: 'O(1)', notes: [] } });
+    }
+  });
+
+  it('a grade reply that lands after the panel was closed and reopened is dropped; the newer Check draws its notes', async () => {
+    signIn(OWNER);
+    analyzerModules.set([{ name: 'm', source: 'x = 1' }]);
+    runSpy.mockReturnValue(of(runOf(['pass', 'pass', 'pass'])));
+    analyzeSpy.mockReturnValue(of({ time: 'O(n)', space: 'O(1)' }));
+    const { fixture, httpMock } = render();
+    await tick();
+    httpMock.expectOne(`${WORKER_API_URL}practice/latest`).flush({}, { status: 404, statusText: 'none' });
+    httpMock.expectOne(`${WORKER_API_URL}practice/tier`).flush({ tier: 'pro' });
+    await tick();
+    fixture.detectChanges();
+    const gradeOf = (text: string): object => ({
+      time: { bound: 'O(n)', notes: [{ line: 1, endLine: 1, text }] },
+      space: { bound: 'O(1)', notes: [] },
+    });
+    const marks = (): string[] =>
+      Array.from<Element>(fixture.nativeElement.querySelectorAll('.code-line__mark')).map((mark) => mark.textContent ?? '');
+
+    clickRun(fixture, false);
+    fillAndCheck(fixture);
+    await tick();
+    closeRepPanel(fixture);
+    reopenRepPanel(fixture);
+    fillAndCheck(fixture);
+    await tick();
+    const [older, newer] = httpMock.match(`${WORKER_API_URL}practice/grade`);
+    older.flush(gradeOf('stale'));
+    await tick();
+    fixture.detectChanges();
+
+    expect(marks()).toEqual([]);
+
+    newer.flush(gradeOf('fresh'));
+    await tick();
+    fixture.detectChanges();
+
+    expect(marks()).toEqual(['fresh']);
   });
 
   it('closing the rep panel restores the statement and editor, and the head button reopens it', () => {

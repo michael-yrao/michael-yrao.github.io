@@ -1,9 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 
-import { AttemptComplexity, AttemptRating, RATING_OPTIONS } from '../../../core/practice/practice-attempt';
+import type { RepFactName } from '../../../core/models/practice.model';
+import { AttemptComplexity, AttemptGraded, AttemptRating, RATING_OPTIONS } from '../../../core/practice/practice-attempt';
+import type { RatingProposal } from '../../../core/practice/propose-rating';
+import type { Grade } from '../../../core/services/practice-grade.service';
 import { ComfortMarkComponent } from '../../../shared/components/comfort-mark/comfort-mark.component';
 import { IconComponent } from '../../../shared/components/icon/icon.component';
-import { IconName } from '../../../shared/components/icon/icon-paths';
+import type { IconName } from '../../../shared/components/icon/icon-paths';
 
 type BoundKey = 'time' | 'space';
 
@@ -14,15 +17,6 @@ export interface ReferenceBounds {
   readonly whyTime: string | null;
   readonly whySpace: string | null;
 }
-
-/** The labels the analyzer read off the learner's code; null on an axis it abstained from. */
-export interface InferredBounds {
-  readonly time: string | null;
-  readonly space: string | null;
-}
-
-/** What an axis was graded against. */
-type GradeSource = 'code' | 'reference';
 
 /** The labels offered for each bound. */
 export interface RepChoices {
@@ -36,11 +30,27 @@ export interface LegendItem {
   readonly meaning: string;
 }
 
-/** What Save rep hands the page: the comfort rating and the stated bounds. */
+/** What Save rep hands the page: the comfort rating and the stated bounds, with the grader's bounds when it gave both. */
 export interface CompletedRep {
   readonly rating: AttemptRating;
   readonly complexity: AttemptComplexity;
+  readonly graded?: AttemptGraded;
 }
+
+/** The Pro grader's answer to Check: on its way, read, or failed. Absent (null) on the free tier. */
+export type GradeOutcome =
+  | { readonly status: 'pending' }
+  | { readonly status: 'ok'; readonly grade: Grade }
+  | { readonly status: 'failed' };
+
+/** Where a graded mark's bound came from, drawn as an icon whose name is its label. */
+interface BoundSource {
+  readonly icon: IconName;
+  readonly label: string;
+}
+
+const GRADED_SOURCE: BoundSource = { icon: 'pen', label: 'Graded by Claude' };
+const UNAVAILABLE_SOURCE: BoundSource = { icon: 'alert', label: 'Grader unavailable' };
 
 interface BoundDraft {
   readonly label: string | null;
@@ -60,19 +70,28 @@ interface BoundRow {
     readonly mark: string;
     readonly expected: string | null;
     readonly why: string | null;
-    readonly source: GradeSource;
-    readonly sourceIcon: IconName;
-    readonly sourceLabel: string;
+    readonly source: BoundSource | null;
   } | null;
 }
+
+/** A deciding fact drawn beside the proposed option: its icon, its name (title and aria-label only), the option and the count. */
+interface FactMark {
+  readonly icon: IconName;
+  readonly label: string;
+  readonly rating: AttemptRating;
+  readonly count: number | null;
+}
+
+const FACT_MARKS: Readonly<Record<RepFactName, Pick<FactMark, 'icon' | 'label'>>> = {
+  solutionViewed: { icon: 'file', label: 'Solution viewed' },
+  hintShown: { icon: 'bulb', label: 'Hint shown' },
+  wrongRuns: { icon: 'x', label: 'Wrong-answer runs' },
+  tooSlowRuns: { icon: 'clock', label: 'Too-slow runs' },
+};
 
 const EMPTY_DRAFT: BoundDraft = { label: null, why: '' };
 const MATCH_MARK = 'pass';
 const MISS_MARK = 'fail';
-const SOURCE_MARKS: Readonly<Record<GradeSource, { readonly icon: IconName; readonly label: string }>> = {
-  code: { icon: 'terminal', label: 'Graded against your code' },
-  reference: { icon: 'file', label: 'Graded against the reference' },
-};
 const BOUND_NAMES: Readonly<Record<BoundKey, string>> = { time: 'Time', space: 'Space' };
 const BOUND_KEYS: readonly BoundKey[] = ['time', 'space'];
 // The same cap lives in worker/src/practice/validate.ts (MAX_WHY_CHARS), cse-progress/scripts/fold_attempt.py
@@ -87,12 +106,11 @@ function remainingCount(why: string): number | null {
   return remaining <= WHY_COUNT_THRESHOLD ? remaining : null;
 }
 
-/** `choices` with `label` added at its place in `pool` (before the first choice the pool lists later; at the end when the pool lacks it). */
-function withLabel(choices: readonly string[], label: string | null, pool: readonly string[]): readonly string[] {
-  if (label === null || choices.includes(label)) return choices;
-  const rank = pool.indexOf(label);
-  const at = rank === -1 ? -1 : choices.findIndex((choice) => pool.indexOf(choice) > rank);
-  return at === -1 ? [...choices, label] : [...choices.slice(0, at), label, ...choices.slice(at)];
+/** The grader's bounds when it returned a non-empty one for both axes; undefined otherwise. */
+function gradedBounds(outcome: GradeOutcome | null): AttemptGraded | undefined {
+  if (outcome?.status !== 'ok') return undefined;
+  const { time, space } = outcome.grade;
+  return time.bound && space.bound ? { time: time.bound, space: space.bound } : undefined;
 }
 
 /** The complexity-first completion panel, filling the right column: state both bounds with a why, Check, then rate and save. */
@@ -110,19 +128,35 @@ export class CompleteRepPanelComponent {
   /** The problem's variables, shown under the heading; empty shows nothing. */
   readonly legend = input<readonly LegendItem[]>([]);
   readonly reference = input<ReferenceBounds | null>(null);
-  /** What the analyzer read off the learner's code; an axis with a label is graded against it. */
-  readonly inferred = input<InferredBounds | null>(null);
-  /** The complexity-label pool in order; places an inferred label among the choices. */
-  readonly pool = input<readonly string[]>([]);
+  /** The rating the page's facts propose; null pre-selects nothing. */
+  readonly proposal = input<RatingProposal | null>(null);
+  /** The Pro grader's answer; null on the free tier, where the reference alone grades. */
+  readonly grade = input<GradeOutcome | null>(null);
   readonly saved = output<CompletedRep>();
   readonly closed = output<void>();
+  /** Check was pressed with these stated bounds. */
+  readonly checked = output<AttemptComplexity>();
 
   protected readonly ratingOptions = RATING_OPTIONS;
   protected readonly whyMaxChars = WHY_MAX_CHARS;
 
   private readonly drafts = signal<Readonly<Record<BoundKey, BoundDraft>>>({ time: EMPTY_DRAFT, space: EMPTY_DRAFT });
   protected readonly isChecked = signal(false);
-  protected readonly rating = signal<AttemptRating | null>(null);
+  /** The rating the learner clicked; null until they pick, so the proposal stands. */
+  private readonly picked = signal<AttemptRating | null>(null);
+  /** The picked rating, else the proposed one; null when neither exists. */
+  protected readonly rating = computed(() => this.picked() ?? this.proposal()?.rating ?? null);
+
+  /** The deciding fact's mark, shown beside the proposed option; null when no rule decided. */
+  protected readonly factMark = computed<FactMark | null>(() => {
+    const proposal = this.proposal();
+    if (!proposal?.rule) return null;
+    return { ...FACT_MARKS[proposal.rule.fact], rating: proposal.rating, count: proposal.count };
+  });
+
+  protected pickRating(rating: AttemptRating): void {
+    this.picked.set(rating);
+  }
 
   protected readonly canCheck = computed(
     () => !this.isChecked() && BOUND_KEYS.every((key) => this.isDraftComplete(this.drafts()[key])),
@@ -131,13 +165,14 @@ export class CompleteRepPanelComponent {
   protected readonly rows = computed<readonly BoundRow[]>(() =>
     BOUND_KEYS.map((key) => {
       const draft = this.drafts()[key];
-      const choices = withLabel(this.choices()[key], this.inferred()?.[key] ?? null, this.pool());
-      return { key, name: BOUND_NAMES[key], choices, ...draft, remaining: remainingCount(draft.why), reveal: this.revealFor(key) };
+      return { key, name: BOUND_NAMES[key], choices: this.choices()[key], ...draft, remaining: remainingCount(draft.why), reveal: this.revealFor(key) };
     }),
   );
 
-  /** An axis with neither an inferred label nor a reference to grade against. */
-  protected readonly hasUngradedRow = computed(() => this.rows().some((row) => row.reveal === null));
+  /** An axis with nothing to grade against; not while the grader is still reading. */
+  protected readonly hasUngradedRow = computed(
+    () => this.grade()?.status !== 'pending' && this.rows().some((row) => row.reveal === null),
+  );
 
   protected pick(key: BoundKey, label: string): void {
     this.updateDraft(key, { label });
@@ -148,22 +183,27 @@ export class CompleteRepPanelComponent {
   }
 
   protected check(): void {
-    if (this.canCheck()) this.isChecked.set(true);
+    if (!this.canCheck()) return;
+    this.isChecked.set(true);
+    this.checked.emit(this.complexity());
   }
 
   protected save(): void {
     const rating = this.rating();
     if (!this.isChecked() || rating === null) return;
+    const graded = gradedBounds(this.grade());
+    this.saved.emit({ rating, complexity: this.complexity(), ...(graded === undefined ? {} : { graded }) });
+  }
+
+  /** The stated bounds with their whys trimmed. */
+  private complexity(): AttemptComplexity {
     const { time, space } = this.drafts();
-    this.saved.emit({
-      rating,
-      complexity: {
-        time: time.label ?? '',
-        space: space.label ?? '',
-        whyTime: time.why.trim(),
-        whySpace: space.why.trim(),
-      },
-    });
+    return {
+      time: time.label ?? '',
+      space: space.label ?? '',
+      whyTime: time.why.trim(),
+      whySpace: space.why.trim(),
+    };
   }
 
   private updateDraft(key: BoundKey, change: Partial<BoundDraft>): void {
@@ -177,21 +217,20 @@ export class CompleteRepPanelComponent {
 
   private revealFor(key: BoundKey): BoundRow['reveal'] {
     const reference = this.reference();
-    const inferredLabel = this.inferred()?.[key] ?? null;
-    if (!this.isChecked() || (inferredLabel === null && reference === null)) return null;
-    const source: GradeSource = inferredLabel === null ? 'reference' : 'code';
-    const answer = inferredLabel ?? reference?.[key] ?? '';
+    const outcome = this.grade();
+    if (!this.isChecked() || outcome?.status === 'pending') return null;
+    const graderBound = outcome?.status === 'ok' ? outcome.grade[key].bound : null;
+    const answer = graderBound ?? reference?.[key] ?? null;
+    if (answer === null) return null;
     const isMatch = this.drafts()[key].label === answer;
-    const referenceWhy = key === 'time' ? reference?.whyTime : reference?.whySpace;
+    // The reference's why explains the reference's bound, so it is not shown beside the grader's.
+    const referenceWhy = graderBound !== null || reference === null ? null : key === 'time' ? reference.whyTime : reference.whySpace;
     return {
       isMatch,
       mark: isMatch ? MATCH_MARK : MISS_MARK,
       expected: isMatch ? null : answer,
-      // The reference's why can contradict the learner's own code, so only a reference-graded axis shows it.
-      why: source === 'reference' ? (referenceWhy ?? null) : null,
-      source,
-      sourceIcon: SOURCE_MARKS[source].icon,
-      sourceLabel: SOURCE_MARKS[source].label,
+      why: referenceWhy,
+      source: graderBound !== null ? GRADED_SOURCE : outcome?.status === 'failed' ? UNAVAILABLE_SOURCE : null,
     };
   }
 }

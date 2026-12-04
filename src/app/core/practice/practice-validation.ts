@@ -1,5 +1,13 @@
 import { isRecord } from '../contracts/is-record';
-import { Codec, CompareMode, EntryKind, PracticeCase, PracticeProblem } from '../models/practice.model';
+import {
+  Codec,
+  CompareMode,
+  EntryKind,
+  PracticeCase,
+  PracticeProblem,
+  RatingRule,
+  isStressDigest,
+} from '../models/practice.model';
 import { isAnyOf } from './compare';
 
 export const COMPARE_MODES: readonly CompareMode[] = [
@@ -204,6 +212,83 @@ export function isValidTolerance(value: unknown): boolean {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
+function isNonEmptyString(value: unknown): boolean {
+  return typeof value === 'string' && value.length > 0;
+}
+
+/** A large case: integer `seed` and `n`, optional string `shape`, an `inputHash` digest, and an
+ *  `expected` that is a number, string or boolean (a digest only where `isDigestAllowed`). */
+function isValidStressCase(value: unknown, isDigestAllowed: boolean): boolean {
+  if (!isRecord(value)) return false;
+  if (!Number.isInteger(value['seed']) || !Number.isInteger(value['n'])) return false;
+  if (value['shape'] !== undefined && typeof value['shape'] !== 'string') return false;
+  if (!isStressDigest(value['inputHash'])) return false;
+  const expected = value['expected'];
+  if (isStressDigest(expected)) return isDigestAllowed;
+  return typeof expected === 'string' || typeof expected === 'boolean' || (typeof expected === 'number' && Number.isFinite(expected));
+}
+
+/** An absent `stress` is valid; a present one is `{exempt: reason}`, or `{gen, cases}` with a source
+ *  string and a non-empty list of well-formed cases. A digest `expected` needs `compare: exact` and no tolerance. */
+export function isValidStress(value: unknown, isDigestAllowed: boolean): boolean {
+  if (value === undefined) return true;
+  if (!isRecord(value)) return false;
+  if ('exempt' in value) return isNonEmptyString(value['exempt']) && !('gen' in value) && !('cases' in value);
+  const cases = value['cases'];
+  return (
+    isNonEmptyString(value['gen']) &&
+    Array.isArray(cases) &&
+    cases.length > 0 &&
+    cases.every((testCase) => isValidStressCase(testCase, isDigestAllowed))
+  );
+}
+
+/** Absent, or a finite number above 0: the payload's per-large-case budget in milliseconds. */
+export function isValidStressBudget(value: unknown): boolean {
+  if (value === undefined) return true;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+const REP_FACT_NAMES: readonly string[] = ['solutionViewed', 'hintShown', 'wrongRuns', 'tooSlowRuns'];
+const RULE_RATINGS: readonly string[] = ['clean', 'shaky', 'blank'];
+const COUNT_FACT_NAMES: readonly string[] = ['wrongRuns', 'tooSlowRuns'];
+
+/** A rule: a known fact and rating; a count fact also carries an integer `min` of at least 1. */
+function isValidRatingRule(value: unknown): value is RatingRule {
+  if (!isRecord(value)) return false;
+  const fact = value['fact'];
+  if (!REP_FACT_NAMES.includes(fact as string) || !RULE_RATINGS.includes(value['rating'] as string)) return false;
+  const min = value['min'];
+  if (!COUNT_FACT_NAMES.includes(fact as string)) return min === undefined;
+  return typeof min === 'number' && Number.isInteger(min) && min >= 1;
+}
+
+/** The payload's `ratingRules` when every rule is well formed; undefined (nothing pre-selected) when absent or malformed. */
+export function validRatingRules(value: unknown): readonly RatingRule[] | undefined {
+  return Array.isArray(value) && value.every(isValidRatingRule) ? value : undefined;
+}
+
+/** The problems with the payload's rating rules carried onto each one; unchanged with no rules. */
+export function carryRatingRules(
+  problems: readonly PracticeProblem[],
+  rules: readonly RatingRule[] | undefined,
+): readonly PracticeProblem[] {
+  return rules === undefined ? problems : problems.map((problem) => ({ ...problem, ratingRules: rules }));
+}
+
+/** The problems with the payload's budget carried onto each one that has `stress`. With no budget no
+ *  case can be timed, so the `stress` block is dropped. A problem without `stress` is returned as is. */
+export function carryStressBudget(
+  problems: readonly PracticeProblem[],
+  budgetMs: number | undefined,
+): readonly PracticeProblem[] {
+  return problems.map((problem) => {
+    if (problem.stress === undefined) return problem;
+    if (budgetMs !== undefined) return { ...problem, stressBudgetMs: budgetMs };
+    return { ...problem, stress: undefined };
+  });
+}
+
 /** Structural guard for one practice problem: number, title, nullable url, nullable statement,
  *  stub, entry {className, method, optional kind/encode/decode}, a known compare mode, optional
  *  `result` and `types`, and every case (`args` array, `expected` present, boolean `example`;
@@ -222,6 +307,8 @@ export function isPracticeProblem(value: unknown): value is PracticeProblem {
   if (!isValidFigure(value['figure'])) return false;
   if (!isValidResult(value['result'])) return false;
   if (!isValidTypes(value['types'])) return false;
+  const isDigestAllowed = value['compare'] === 'exact' && value['tolerance'] === undefined;
+  if (!isValidStress(value['stress'], isDigestAllowed)) return false;
 
   const cases = value['cases'];
   const isOps = (value['entry'] as Record<string, unknown>)['kind'] === 'ops';

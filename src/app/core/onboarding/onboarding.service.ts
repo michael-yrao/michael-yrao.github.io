@@ -26,6 +26,8 @@ export interface IntakeForm {
   readonly target: IntakeTarget;
   readonly timezone: string;
   readonly startDate: string;
+  /** Problems the learner already solved; sent only when there is at least one. */
+  readonly prior?: readonly number[];
 }
 
 export type OnboardingFailure =
@@ -114,6 +116,12 @@ type IntakeOutcome = 'queued' | 'already-onboarded' | 'invalid-intake' | 'failed
 function refFor(slug: string): RepoRef {
   const [owner, repo] = slug.split('/');
   return { owner, repo, branch: DEFAULT_BRANCH };
+}
+
+/** The four answers, plus `prior` only when at least one problem is marked. */
+function intakeBody(form: IntakeForm): object {
+  const { prior, ...answers } = form;
+  return prior !== undefined && prior.length > 0 ? { ...answers, prior } : answers;
 }
 
 function rememberTrack(): void {
@@ -234,7 +242,9 @@ export class OnboardingService {
   private async postIntake(token: string, form: IntakeForm): Promise<IntakeOutcome> {
     try {
       await firstValueFrom(
-        this.http.post<unknown>(`${WORKER_API_URL}${INTAKE_ROUTE}`, form, { headers: bearer(token) }),
+        this.http.post<unknown>(`${WORKER_API_URL}${INTAKE_ROUTE}`, intakeBody(form), {
+          headers: bearer(token),
+        }),
       );
       return 'queued';
     } catch (err) {

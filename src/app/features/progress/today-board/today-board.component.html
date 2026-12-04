@@ -77,6 +77,9 @@
     @if (item.kind === 'probe') {
       <span class="tag tag--probe">probe</span>
     }
+    @if (item.kind === 'placement') {
+      <span role="img" aria-label="solved before">📍</span>
+    }
     @if (item.endComfort) {
       @if (item.endNote || item.nextReview) {
         <span
@@ -344,6 +347,9 @@
           <ng-container [ngTemplateOutlet]="dayItemsTpl" [ngTemplateOutletContext]="{ $implicit: day }" />
         </div>
       }
+    }
+    @if (hasPlacementRow()) {
+      <span class="today-board__held">📍 solved before</span>
     }
   }
 </div>

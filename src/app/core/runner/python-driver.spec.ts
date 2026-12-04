@@ -641,6 +641,84 @@ class Solution:
   });
 });
 
+describe('large cases', () => {
+  /** The engine's `stress_digest([[1, 2, 3]])`, pasted from cse-progress `scripts/export_practice.py`. */
+  const ENGINE_DIGEST_OF_123 = 'sha256:918c7b1214a69daef0c4287154715aa5658f9daa5691f6987ba76ed2c55bb267';
+  const GEN = 'def gen(rng, n, shape):\n    return [list(range(1, n + 1))]\n';
+  const SUM_CODE = 'class Solution:\n    def total(self, nums):\n        return sum(nums)\n';
+  // Wraps the input back into [[1, 2, 3]], whose digest is the engine's.
+  const LIST_CODE = 'class Solution:\n    def same(self, nums):\n        return [nums]\n';
+
+  const LARGE_HARNESS = [
+    'import json, sys',
+    'payload = json.load(sys.stdin)',
+    'exec(payload["driver"], globals())',
+    'assert not define_solution(payload["code"])',
+    'print(json.dumps({"digest": stress_digest([[1, 2, 3]])}))',
+    'print(repr(prepare_stress(payload["spec"])))',
+    'print(run_prepared(payload["isDigest"]))',
+  ].join('\n');
+
+  function runLarge(code: string, method: string, inputHash: string, isDigest: boolean) {
+    const spec = JSON.stringify({
+      className: 'Solution',
+      method,
+      gen: GEN,
+      seed: 1,
+      n: 3,
+      inputHash,
+    });
+    const run = spawnSync('python', ['-c', LARGE_HARNESS], {
+      input: JSON.stringify({ driver: PYTHON_DRIVER, code, spec, isDigest }),
+      encoding: 'utf8',
+    });
+    if (run.status !== 0) throw new Error(run.stderr);
+    const [digests, prepared, outcome] = run.stdout.trim().split(/\r?\n/);
+    return {
+      digests: JSON.parse(digests) as { digest: string },
+      prepared,
+      outcome: JSON.parse(outcome) as CaseOutcome,
+    };
+  }
+
+  it.skipIf(!IS_PYTHON_AVAILABLE)('hashes canonical JSON to the bytes the engine does', () => {
+    const { digests } = runLarge(SUM_CODE, 'total', ENGINE_DIGEST_OF_123, false);
+
+    expect(digests.digest).toBe(ENGINE_DIGEST_OF_123);
+  });
+
+  it.skipIf(!IS_PYTHON_AVAILABLE).each([
+    { name: 'a value result comes back as the value', code: SUM_CODE, method: 'total', isDigest: false, gotJson: 6 },
+    { name: 'a digest result comes back as its digest', code: LIST_CODE, method: 'same', isDigest: true, gotJson: ENGINE_DIGEST_OF_123 },
+  ])('the rebuilt input is run: $name', ({ code, method, isDigest, gotJson }) => {
+    const { prepared, outcome } = runLarge(code, method, ENGINE_DIGEST_OF_123, isDigest);
+
+    expect(prepared).toBe("''");
+    expect(outcome).toMatchObject({ status: 'ok', hasJson: true });
+    expect(outcome.status === 'ok' ? outcome.gotJson : null).toBe(gotJson);
+  });
+
+  it.skipIf(!IS_PYTHON_AVAILABLE)('an inputHash the generator no longer meets is reported, and no input is kept', () => {
+    const wrongHash = `sha256:${'0'.repeat(64)}`;
+    const run = spawnSync(
+      'python',
+      [
+        '-c',
+        'import json, sys\npayload = json.load(sys.stdin)\nexec(payload["driver"], globals())\nprint(repr(prepare_stress(payload["spec"])))',
+      ],
+      {
+        input: JSON.stringify({
+          driver: PYTHON_DRIVER,
+          spec: JSON.stringify({ className: 'Solution', method: 'total', gen: GEN, seed: 1, n: 3, inputHash: wrongHash }),
+        }),
+        encoding: 'utf8',
+      },
+    );
+
+    expect(run.stdout.trim()).toBe("'rebuild-failed'");
+  });
+});
+
 describe('run_free', () => {
   const FREE_ROWS: readonly { name: string; code: string; stdout: string; error: RegExp | null }[] = [
     { name: 'prints go to stdout with no error', code: 'print("hi")\nprint(sum(range(4)))', stdout: 'hi\n6\n', error: null },

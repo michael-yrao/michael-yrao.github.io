@@ -6,6 +6,8 @@ function rowOf(index: number, isPass: boolean): ResultRow {
   return {
     index,
     isPass,
+    label: `Case ${index + 1}`,
+    isLarge: false,
     mark: isPass ? 'pass' : 'fail',
     word: null,
     input: '',
@@ -101,5 +103,21 @@ describe('toResultRow', () => {
 
     expect(row.expected).toBe('[-inf,2,inf]');
     expect(row.got).toBe('[-inf,2,[inf]]');
+  });
+
+  it.each([
+    { name: 'without a shape', large: { n: 100000 }, label: 'Large · n = 100000' },
+    { name: 'with a shape', large: { n: 100000, shape: 'sorted' }, label: 'Large · n = 100000 · sorted' },
+  ])('labels a large case $name and shows no input, expected or got', ({ large, label }) => {
+    const result: CaseResult = {
+      index: 3,
+      verdict: 'time-limit',
+      outcome: { status: 'ok', hasJson: true, gotJson: 'sha256:x', gotRepr: 'x', stdout: '' },
+      large,
+    };
+
+    const row = toResultRow(result, [], null);
+
+    expect(row).toMatchObject({ label, isLarge: true, input: '', expected: '', got: null, word: 'Time limit' });
   });
 });

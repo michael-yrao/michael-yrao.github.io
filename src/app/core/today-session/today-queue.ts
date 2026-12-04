@@ -9,7 +9,7 @@ export interface TodaySession {
   readonly completed: readonly number[];
 }
 
-const QUEUED_KINDS: ReadonlySet<string> = new Set(['rep', 'new', 'probe']);
+const QUEUED_KINDS: ReadonlySet<string> = new Set(['rep', 'new', 'probe', 'placement']);
 const DEFAULT_KIND = 'rep';
 
 function isQueued(item: ScheduleItem, practiceNumbers: ReadonlySet<number>): item is ScheduleItem & { lcNumber: number } {

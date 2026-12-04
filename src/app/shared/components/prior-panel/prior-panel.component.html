@@ -1,0 +1,28 @@
+<div class="prior">
+  <textarea
+    class="po-input prior__box"
+    rows="3"
+    placeholder="Paste LeetCode links or problem numbers"
+    aria-label="Paste LeetCode links or problem numbers"
+    [value]="text()"
+    (input)="setText($event)"
+  ></textarea>
+  @if (parsed().unmatched.length > 0) {
+    <p class="prior__missing">Not found: {{ parsed().unmatched.join(', ') }}</p>
+  }
+  <span class="po-chip prior__tally">{{ markedSet().size }} marked</span>
+  <ul class="prior__list">
+    @for (problem of problems(); track problem.number) {
+      <li>
+        <label class="prior__item">
+          <input
+            type="checkbox"
+            [checked]="markedSet().has(problem.number)"
+            (change)="toggle(problem.number)"
+          />
+          <span>#{{ problem.number }} {{ problem.title }}</span>
+        </label>
+      </li>
+    }
+  </ul>
+</div>

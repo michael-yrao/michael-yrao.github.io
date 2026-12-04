@@ -29,11 +29,19 @@ export type CaseOutcome =
 
 export type CaseVerdict = 'pass' | 'fail' | 'recursion' | 'error' | 'time-limit';
 
-/** `outcome` is null only for 'time-limit' or a worker crash. */
+/** What a row names about a large case: its input size, and its shape when it has one. */
+export interface LargeCase {
+  readonly n: number;
+  readonly shape?: string;
+}
+
+/** `outcome` is null only for 'time-limit' or a worker crash. `large` is set only on a large case,
+ *  whose index follows every small case's. */
 export interface CaseResult {
   readonly index: number;
   readonly verdict: CaseVerdict;
   readonly outcome: CaseOutcome | null;
+  readonly large?: LargeCase;
 }
 
 export type RunStatus = 'idle' | 'loading' | 'running' | 'done';
@@ -63,6 +71,46 @@ export function buildCaseSpec(request: RunRequest, testCase: RunCase): string {
     args: testCase.args,
     ops: testCase.ops,
     judge: testCase.judge,
+    result: request.result,
+    types: request.types,
+  });
+}
+
+/** Shown as the run error when a large case's generator no longer rebuilds the authored input. */
+export const STRESS_REBUILD_FAILED_MESSAGE = 'This large case could not be rebuilt. Reload and run again.';
+
+/** One large case as the worker receives it; `isDigest` says `expected` is a digest, so the
+ *  worker sends back the result's digest rather than its value. */
+export interface StressRunCase {
+  readonly seed: number;
+  readonly n: number;
+  readonly shape?: string;
+  readonly inputHash: string;
+  readonly isDigest: boolean;
+}
+
+/** The large cases of a full run, sent only after every small case passed. */
+export interface StressRunRequest {
+  readonly id: number;
+  readonly kind: 'stress';
+  readonly code: string;
+  readonly entry: RunEntry;
+  readonly result?: ResultSpec | null;
+  readonly types?: TypeSpec | null;
+  readonly gen: string;
+  readonly cases: readonly StressRunCase[];
+}
+
+/** The JSON the driver's `prepare_stress` takes: the entry's fields, the generator, one case, and
+ *  the problem's `result` and `types`. */
+export function buildStressSpec(request: StressRunRequest, testCase: StressRunCase): string {
+  return JSON.stringify({
+    ...request.entry,
+    gen: request.gen,
+    seed: testCase.seed,
+    n: testCase.n,
+    shape: testCase.shape,
+    inputHash: testCase.inputHash,
     result: request.result,
     types: request.types,
   });
@@ -107,6 +155,7 @@ export type WorkerMessage =
   | { readonly id: number; readonly type: 'ready' }
   | { readonly id: number; readonly type: 'analyze-result'; readonly time: string | null; readonly space: string | null }
   | { readonly id: number; readonly type: 'free-result'; readonly stdout: string; readonly error: string | null }
+  | { readonly id: number; readonly type: 'case-start'; readonly index: number }
   | { readonly id: number; readonly type: 'case'; readonly index: number; readonly outcome: CaseOutcome }
   | { readonly id: number; readonly type: 'run-error'; readonly message: string }
   | { readonly id: number; readonly type: 'done' };

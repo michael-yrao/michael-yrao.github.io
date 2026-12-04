@@ -1,18 +1,25 @@
 import { NgClass } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
 
-import { AuthService } from '../../../core/auth/auth.service';
+import { AuthService, isOwnDsaRepo } from '../../../core/auth/auth.service';
 import { ALGORITHM_INDEX } from '../../../core/data/algorithms.data';
 import { externalJudgeUrlFor } from '../../../core/data/lc-url';
 import { CATEGORY_LABELS, Category, Difficulty } from '../../../core/models/algorithm.model';
 import { comfortName } from '../../../core/models/comfort';
 import { ProblemProgress } from '../../../core/models/progress.model';
 import { PRACTICE_SECTIONS } from '../../../core/data/practice-sections';
+import { PRIOR_FILE, PriorProblem, readPriorFile } from '../../../core/prior/prior-list';
+import { GitHubFileService, NOT_FOUND_STATUS, RepoRef, parseRepoSlug } from '../../../core/services/github-file.service';
 import { PracticeService } from '../../../core/services/practice.service';
+import { PriorSaveService } from '../../../core/services/prior-save.service';
 import { ProgressService } from '../../../core/services/progress.service';
 import { SessionClock } from '../../../core/clock/session-clock.service';
+import { ModalComponent } from '../../../shared/components/modal/modal.component';
+import { PriorPanelComponent } from '../../../shared/components/prior-panel/prior-panel.component';
 import {
   BreadcrumbEntry,
   PageHeaderComponent,
@@ -59,6 +66,13 @@ function repoName(slug: string): string {
   return slug.split(BRANCH_SEPARATOR)[0].toLowerCase();
 }
 
+type PriorRead = 'loading' | 'ready' | 'failed';
+
+/** A 404 on prior.yml means the learner has none yet, which is an empty list rather than a failed read. */
+function isNotFound(err: unknown): boolean {
+  return err instanceof HttpErrorResponse && err.status === NOT_FOUND_STATUS;
+}
+
 @Component({
   selector: 'app-practice-list',
   templateUrl: './practice-list.component.html',
@@ -73,6 +87,8 @@ function repoName(slug: string): string {
     IconComponent,
     ComfortMarkComponent,
     ProblemTimelineComponent,
+    ModalComponent,
+    PriorPanelComponent,
   ],
 })
 export class PracticeListComponent {
@@ -81,6 +97,8 @@ export class PracticeListComponent {
   private readonly progress = inject(ProgressService);
   private readonly auth = inject(AuthService);
   private readonly route = inject(ActivatedRoute);
+  private readonly github = inject(GitHubFileService);
+  private readonly priorSave = inject(PriorSaveService);
 
   readonly breadcrumb: BreadcrumbEntry[] = [{ label: 'Home', link: '/' }, { label: 'All Problems' }];
   readonly sections = PRACTICE_SECTIONS;
@@ -105,6 +123,31 @@ export class PracticeListComponent {
 
   /** `?repo=` when given, else the signed-in viewer's own repo; null means no progress to show. */
   private readonly repoSlug = computed(() => this.auth.resolveRepo(this.queryParams().get(REPO_PARAM)));
+
+  /** The list's repo as a ref when it is the signed-in viewer's own learner repo; else null. */
+  protected readonly ownRepoRef = computed<RepoRef | null>(() => {
+    const slug = this.repoSlug();
+    if (slug === null || !this.auth.isSignedIn()) return null;
+    return isOwnDsaRepo(repoName(slug), this.auth.login()) ? parseRepoSlug(slug) : null;
+  });
+
+  protected readonly isPriorOpen = signal(false);
+  protected readonly priorBase = signal<ReadonlySet<number>>(new Set());
+  protected readonly priorMarked = signal<readonly number[]>([]);
+  private readonly priorRead = signal<PriorRead>('loading');
+  /** Save stays off until prior.yml was read, so a save never overwrites a file that was not seen. */
+  protected readonly isPriorReady = computed(() => this.priorRead() === 'ready');
+  protected readonly canSavePrior = computed(
+    () => this.isPriorReady() && this.priorSave.saveState() !== 'saving',
+  );
+  protected readonly isPriorFailed = computed(
+    () => this.priorRead() === 'failed' || this.priorSave.saveState() === 'failed',
+  );
+  protected readonly priorProblems = computed<readonly PriorProblem[]>(() =>
+    (this.status() === 'ready' ? (this.practice.data()?.problems ?? []) : [])
+      .map(({ number, title, url }) => ({ number, title, url }))
+      .sort((a, b) => a.number - b.number),
+  );
 
   /** The viewer's progress was asked for and has arrived, for this repo and no other. */
   protected readonly hasProgress = computed(() => {
@@ -194,6 +237,33 @@ export class PracticeListComponent {
   /** The due label for a row that is due or overdue; null for one with a review still ahead. */
   dueText(p: ProblemProgress): string | null {
     return isDueOrOverdue(p, this.today()) ? dueLabel(p, this.today()) : null;
+  }
+
+  protected async openPrior(): Promise<void> {
+    const ref = this.ownRepoRef();
+    if (ref === null) return;
+    this.priorSave.saveState.set('idle');
+    this.priorBase.set(new Set());
+    this.priorRead.set('loading');
+    this.isPriorOpen.set(true);
+    try {
+      const text = await firstValueFrom(this.github.fetchText$(ref, PRIOR_FILE));
+      this.priorBase.set(new Set(readPriorFile(text)));
+      this.priorRead.set('ready');
+    } catch (err) {
+      this.priorRead.set(isNotFound(err) ? 'ready' : 'failed');
+    }
+  }
+
+  protected closePrior(): void {
+    this.isPriorOpen.set(false);
+  }
+
+  protected async savePrior(): Promise<void> {
+    const ref = this.ownRepoRef();
+    if (ref === null || !this.canSavePrior()) return;
+    await this.priorSave.save(ref, this.priorMarked());
+    if (this.priorSave.saveState() === 'saved') this.closePrior();
   }
 
   isExpanded(number: number): boolean {
