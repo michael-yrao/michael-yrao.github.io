@@ -219,11 +219,17 @@ UNVERIFIED_PATTERN = re.compile(r"unverified", re.IGNORECASE)
 COUNT_PASSED_PATTERN = re.compile(r"\b\d+\s+(?:(?:subtests?|tests?|specs?)\s+)?(?:passed|passing|pass)\b", re.IGNORECASE)
 BASELINE_WORD_PATTERN = re.compile(r"\bbaseline\b", re.IGNORECASE)
 STANDALONE_INTEGER_PATTERN = re.compile(r"\b\d+\b")
-# A pasted runner summary: pytest `N passed ... in Xs`, unittest `Ran N tests in Xs`, vitest/jest `Tests N passed`.
+# A label number (`Item 5`, `Tier test 1`, `#3`, `§2`) names a position, not a count.
+LABEL_BEFORE_INTEGER_PATTERN = re.compile(
+    r"(?:\b(?:item|step|wave|phase|section|part|stage|round|line|row|rung|gate|tier|test)\s*|[#§]\s*)$",
+    re.IGNORECASE,
+)
+# A pasted runner summary: pytest `N passed ... in Xs`, unittest `Ran N tests in Xs`, vitest/jest `Tests N passed`
+# (at line start, or right after a backtick mid-line).
 RUNNER_SUMMARY_PATTERNS = (
     re.compile(r"\b\d+ (?:passed|failed)\b.*\bin \d+(?:\.\d+)?s\b"),
     re.compile(r"^\s*Ran \d+ tests? in [\d.]+s"),
-    re.compile(r"^\s*Tests:?\s+\d+ (?:passed|failed)"),
+    re.compile(r"(?:^|`)\s*Tests:?\s+\d+ (?:passed|failed)"),
 )
 COUNT_DENY_REASON = (
     "Brief gate: ~/.claude/rules/execution-workflow.md \"Briefs carry pasted state\": this brief states a test "
@@ -363,7 +369,18 @@ def _is_count_claim(line: str) -> bool:
         return False
     if COUNT_PASSED_PATTERN.search(line):
         return True
-    return bool(BASELINE_WORD_PATTERN.search(line) and STANDALONE_INTEGER_PATTERN.search(line))
+    return _has_count_integer_after_baseline(line)
+
+
+def _has_count_integer_after_baseline(line: str) -> bool:
+    """True when a non-label integer follows the word `baseline` on the line."""
+    baseline = BASELINE_WORD_PATTERN.search(line)
+    if baseline is None:
+        return False
+    return any(
+        not LABEL_BEFORE_INTEGER_PATTERN.search(line[: integer.start()])
+        for integer in STANDALONE_INTEGER_PATTERN.finditer(line, baseline.end())
+    )
 
 
 def _is_runner_summary(line: str) -> bool:

@@ -118,9 +118,6 @@
       <span class="today-board__comfort"><app-comfort-mark [comfort]="item.startComfort" [streak]="streakFromNote(item.startNote)" /></span>
     }
     <span class="today-board__links">
-      @if (item.lcNumber && !item.done && heldMarkFor(item); as held) {
-        <span class="today-board__held" [attr.aria-label]="'Held until ' + held"><app-icon [name]="heldIcon" [size]="14" />{{ held }}</span>
-      }
       @if (item.lcNumber) {
         <button type="button" class="today-board__trend-btn" title="Comfort history"
           [attr.aria-label]="trendAriaLabel(item)"

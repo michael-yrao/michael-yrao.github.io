@@ -29,7 +29,7 @@ export interface ProblemProgress {
   file?: string | null;
   repDates: string[];
   timeline: TimelinePoint[];
-  /** holds.yml `until` for this row; absent = no hold; may be past. */
+  /** holds.yml `until` for this row; absent = no hold. Mirrors the schema only: the board does not draw it. */
   heldUntil?: string;
   /** gamify sets it while the problem's latest rep has a `❔` End cell (logged, rating
    *  pending); `comfort` keeps the tracker value. Only the drawn mark reads it. */

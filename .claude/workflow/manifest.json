@@ -1,6 +1,6 @@
 {
   ".claude/hooks/brief_gate.py": {
-    "sha256": "2d587414a85519ed3cd2b45a1eb5e25a0ca74aec984fce977c3a0d867a695071",
+    "sha256": "ac3f47b5b75fb6fdd34876f5b5330a8336f5c397a66512c591874e99310274c6",
     "source": "~/.claude/hooks/brief_gate.py"
   },
   ".claude/hooks/role_gate.py": {
@@ -28,7 +28,7 @@
     "source": "~/.claude/agents/reviewer.md"
   },
   ".claude/workflow/agents/team-lead.md": {
-    "sha256": "3a6c99650bc91d74712c26c8239f72639f3dd11c190fda893b748dc9eb746411",
+    "sha256": "b23655ee484b378c6bd84fc3fee74159c32e00d2a0a54d9e3d3de89bcfda8810",
     "source": "~/.claude/agents/team-lead.md"
   },
   ".claude/workflow/agents/verifier.md": {
@@ -48,7 +48,7 @@
     "source": "~/.claude/rules/coding-style.md"
   },
   ".claude/workflow/rules/execution-workflow.md": {
-    "sha256": "a1f8e5766b9a6a13b4c20cf87bad64d7166390e15b45a511b94b12b336327e9b",
+    "sha256": "7cbeb9e9d15f44af38c178c78fd8efaff105af46bb413c0f284316c575155c2c",
     "source": "~/.claude/rules/execution-workflow.md"
   },
   ".claude/workflow/rules/git-workflow.md": {

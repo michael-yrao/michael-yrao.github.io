@@ -44,7 +44,6 @@ export const WALKTHROUGH_GLYPH = '</>';
 export const DONE_ICON: IconName = 'check';
 const PENDING_ICON: IconName = 'half';
 export const OPEN_ICON: IconName = 'circle';
-export const HELD_ICON: IconName = 'pause';
 const PENDING_LABEL = 'saved, folding';
 /** The spoken label of the unknown-stage mark shown for a rep that is logged but not yet rated. */
 export const UNRATED_LABEL = 'logged — rating pending';
@@ -54,17 +53,6 @@ const REFUSED_LABEL_PREFIX = 'not recorded — ';
 /** The aria-label and title of a refused row: why its save was not recorded. */
 export function refusedLabel(reason: string): string {
   return `${REFUSED_LABEL_PREFIX}${reason}`;
-}
-const HELD_MONTH_SLICE_START = 5;
-const HELD_MONTH_SLICE_END = 7;
-const HELD_DAY_SLICE_START = 8;
-const HELD_DAY_SLICE_END = 10;
-
-/** The read-only hold date `MM/DD` (shown beside the pause icon) while `heldUntil` is today or later; null otherwise. */
-export function heldMark(problem: ProblemProgress | null, todayISO: string): string | null {
-  const until = problem?.heldUntil;
-  if (!until || until < todayISO) return null;
-  return `${until.slice(HELD_MONTH_SLICE_START, HELD_MONTH_SLICE_END)}/${until.slice(HELD_DAY_SLICE_START, HELD_DAY_SLICE_END)}`;
 }
 const RE_ASK_SUFFIX = 're-asks';
 const MAX_PCT = 100;

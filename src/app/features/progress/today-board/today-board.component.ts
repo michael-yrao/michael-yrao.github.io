@@ -40,7 +40,6 @@ import {
   REFUSED_ICON,
   refusedLabel,
   DONE_ICON,
-  HELD_ICON,
   OPEN_ICON,
   WorkloadBar,
   buildWorkloadBar,
@@ -48,7 +47,6 @@ import {
   dayButtonLabel,
   endNoteMeaning,
   findProblemFor,
-  heldMark,
   githubAriaLabel,
   groupComplexityItems,
   isGateRow,
@@ -411,10 +409,6 @@ export class TodayBoardComponent {
     return findProblemFor(item, this.details());
   }
 
-  heldMarkFor(item: ScheduleItem): string | null {
-    return heldMark(this.problemFor(item), this.todayISO());
-  }
-
   selectDay(date: string): void {
     this.selectedDate.set(date);
     this.collapseAllRows();
@@ -536,7 +530,6 @@ export class TodayBoardComponent {
   protected readonly rowStateIcon = rowStateIcon;
   protected readonly doneIcon = DONE_ICON;
   protected readonly openIcon = OPEN_ICON;
-  protected readonly heldIcon = HELD_ICON;
   protected readonly walkthroughGlyph = WALKTHROUGH_GLYPH;
   protected readonly unratedLabel = UNRATED_LABEL;
   protected readonly refusedIcon = REFUSED_ICON;

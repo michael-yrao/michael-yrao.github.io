@@ -92,6 +92,9 @@ against new at its own review and confirms no sentence or citation was dropped.
 Only user-facing text waits on the user: site labels and copy, README, and docs written for a person to
 read. The user reviews each such sentence or paragraph before it is committed.
 
+Site copy (michael-yrao.github.io) is graded against its `copy-eval/GUIDELINE.md` first, and a line under
+100 is listed with its score, tells and a rewrite in the user's voice.
+
 Everything else lands on the tech lead's own review, with no user approval: rule, skill and memory files,
 `decisions.yml` and config comments, code comments, docstrings, commit messages, test fixtures, ledger and
 tracker entries, and the agent's self-evaluation log entries.
@@ -150,7 +153,10 @@ When unsure whether a task clears the bar, it does — plan it.
   lead reviews the consolidated diff and a team lead reviews its engineers' diffs — before any commit/push.
   A diff is not reviewed until every step of the plan's Verification section has run, including the
   running-app look for a UI change; a step that cannot run is named to the user and the commit waits for
-  their go-ahead without it. Passing tests do not stand in for a step no test covers.
+  their go-ahead without it. Passing tests do not stand in for a step no test covers. Review has no
+  round limit: a diff goes back to an engineer with the findings and is reviewed again, until a pass finds
+  no issue. Only a clean pass counts as reviewed. The round forecast in the depth rule decides whether to
+  spawn a lead and never caps review.
 
 ## Read when the moment comes
 

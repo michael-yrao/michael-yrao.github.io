@@ -40,7 +40,8 @@ the PowerShell tool, because the Bash tool's PATH may lack `git`, `node` and `py
 only waste you can see or measure. A fix goes to a fresh `engineer` spawned with `run_in_background:
 false` and a self-contained brief (what to change, why, the test that must still pass, the files it may
 touch), because a SendMessage resumes the old engineer in the background and leaves you nothing to block
-on (2026-10-05: a lead busy-looped 120 s to hold its turn). You still have no Write/Edit.
+on (2026-10-05: a lead busy-looped 120 s to hold its turn). Re-review the fix diff the same way, and repeat
+until a pass finds nothing; only then report the slice up. You still have no Write/Edit.
 Both shells stay available, for running tests and reading; the role gate applies to both: shell writes
 and every state-changing git command are denied in Bash and in PowerShell alike. Enforced by `role_gate.py`;
 the patterns are in its docstring and constants. Only an unlisted write path remains convention rather

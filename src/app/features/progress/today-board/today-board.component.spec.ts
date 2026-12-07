@@ -1834,31 +1834,6 @@ describe('TodayBoardComponent isCurrentWeekMissing', () => {
   });
 });
 
-describe('TodayBoardComponent held mark', () => {
-  const today = FIXED_TODAY;
-  it.each<{ name: string; heldUntil?: string; mark: string | null }>([
-    { name: 'no heldUntil shows no mark', mark: null },
-    { name: 'a past heldUntil shows no mark', heldUntil: addDaysISO(today, -1), mark: null },
-    { name: 'heldUntil today shows the mark', heldUntil: today, mark: `${today.slice(5, 7)}/${today.slice(8, 10)}` },
-    {
-      name: 'a future heldUntil shows the mark',
-      heldUntil: addDaysISO(today, 14),
-      mark: `${addDaysISO(today, 14).slice(5, 7)}/${addDaysISO(today, 14).slice(8, 10)}`,
-    },
-  ])('$name', ({ heldUntil, mark }) => {
-    const details = [
-      makeProblemProgress({
-        lcNumber: 9999,
-        title: 'Unvisualized Problem',
-        ...(heldUntil === undefined ? {} : { heldUntil }),
-      }),
-    ];
-    const fixture = createFixture(makeSchedule(), undefined, undefined, details);
-    const shown = fixture.nativeElement.querySelector('.today-board__held')?.textContent?.trim() ?? null;
-    expect(shown).toBe(mark);
-  });
-});
-
 describe('TodayBoardComponent engine menu', () => {
   it.each<{ name: string; isOwnRepo: boolean; count: number }>([
     { name: 'owner has the menu inside the week navigation', isOwnRepo: true, count: 1 },
