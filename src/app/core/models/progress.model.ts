@@ -341,6 +341,9 @@ export interface ProgressData {
   sessionRolloverHour?: number;
   /** Optional (a producer emits it later): the on-schedule target as a fraction (0.9 = 90%). */
   onScheduleTarget?: number;
+  /** prior.yml's prior solves: how many are listed, and how many curriculum ones still wait for a
+   *  placement rep. Never counted in totals. Mirrors the schema only: no view reads it yet. */
+  prior?: { listed: number; pending: number };
   probes?: Probes | null;
   warnings?: string[];
   /** The full, uncapped per-day effort-unit history — see `WorkloadDay`. Optional/additive:
