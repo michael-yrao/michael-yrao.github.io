@@ -64,6 +64,10 @@
   stroke-width: 1;
 }
 
+.wlchart__empty {
+  fill: var(--color-border);
+}
+
 .wlchart__done {
   // A 2px surface ring separates the solid "done" bar from the outline "planned" bar it
   // overlaps, per the dataviz skill's overlapping-marks spacer rule.

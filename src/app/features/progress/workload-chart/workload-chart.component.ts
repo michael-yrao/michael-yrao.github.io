@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input } from '@an
 
 import { WorkloadDay } from '../../../core/models/progress.model';
 import { SessionClock } from '../../../core/clock/session-clock.service';
-import { shortMonthDay, weekStartISO } from '../../../core/utils/local-date';
+import { addDaysISO, shortMonthDay, weekStartISO } from '../../../core/utils/local-date';
 import { WorkloadBand, workloadBand } from '../../../core/utils/workload-band';
 import { ChartView, ProgressViewStateService } from '../progress-view-state.service';
 
@@ -22,6 +22,9 @@ interface BarDatum {
 export const DAILY_WINDOW_DAYS = 56;
 export const WEEKLY_WINDOW_WEEKS = 12;
 const DAYS_PER_WEEK = 7;
+/** Height (viewBox units) of the stub drawn for a day with nothing planned or done. */
+export const EMPTY_STUB_HEIGHT = 2;
+const EMPTY_STUB_RADIUS = 1;
 const DAILY_LABEL_STRIDE = 7; // every 7th bar labeled in the daily view (weekly labels every bar)
 
 // Per-view bar geometry (viewBox units). The daily view can have up to DAILY_WINDOW_DAYS (56)
@@ -115,8 +118,7 @@ export class WorkloadChartComponent {
     const today = this.clock.today();
     const ceiling = this.ceiling();
     const floor = this.floor();
-    return this.workload()
-      .slice(-DAILY_WINDOW_DAYS)
+    return fillDailyGaps(this.workload(), DAILY_WINDOW_DAYS)
       .map((day) => this.toBarDatum(day, shortMonthDay(day.date), day.date > today, ceiling, floor));
   });
 
@@ -190,6 +192,14 @@ export class WorkloadChartComponent {
     return `ceiling ${roundToTenth(cl)} ${unit}`;
   });
 
+  readonly emptyStubHeight = EMPTY_STUB_HEIGHT;
+  readonly emptyStubRadius = EMPTY_STUB_RADIUS;
+  readonly emptyStubY = this.padTop + this.plotH - EMPTY_STUB_HEIGHT;
+
+  isEmptyDay(bar: BarDatum): boolean {
+    return !bar.planned && !bar.done;
+  }
+
   xFor(index: number): number {
     return this.padX + index * this.barSpacing();
   }
@@ -227,6 +237,24 @@ export class WorkloadChartComponent {
     const done = sumUnits(bars, (b) => b.done);
     return `${label} workload, last ${bars.length} ${unit}: planned ${planned} units, done ${done}`;
   });
+}
+
+/** The continuous run of calendar days ending at the last entry's date, `windowDays` long (or
+ *  from the first entry when the history is shorter). A date with no entry becomes an empty
+ *  one (`planned: null`, nothing done or built). Expects `days` sorted by date; builds new
+ *  objects and never mutates the input. */
+export function fillDailyGaps(days: readonly WorkloadDay[], windowDays: number): WorkloadDay[] {
+  if (days.length === 0) return [];
+  const byDate = new Map(days.map((day) => [day.date, day]));
+  const last = days[days.length - 1].date;
+  const windowStart = addDaysISO(last, -(windowDays - 1));
+  const first = days[0].date;
+  const start = first > windowStart ? first : windowStart;
+  const filled: WorkloadDay[] = [];
+  for (let date = start; date <= last; date = addDaysISO(date, 1)) {
+    filled.push(byDate.get(date) ?? { date, planned: null, done: 0, built: 0, partial: false });
+  }
+  return filled;
 }
 
 /** Groups daily entries into one summed `WorkloadDay` per ISO (Monday-start) week — nulls in

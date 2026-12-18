@@ -1,63 +1,131 @@
+$cell: 11px;
+$gap: 3px;
+
 .streak-cal {
   margin-top: var(--space-md);
 }
 
-.streak-cal__months {
+.streak-cal__head {
   display: flex;
-  gap: 3px;
-  margin-bottom: 2px;
-}
-.streak-cal__month {
-  flex: 0 0 11px;
-  font-size: 0.62rem;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-  overflow: visible;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
 }
 
-.streak-cal__grid {
-  display: grid;
-  grid-auto-flow: column;
-  grid-template-rows: repeat(7, 11px);
-  grid-auto-columns: 11px;
-  gap: 3px;
+.streak-cal__stats {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+}
+
+.streak-cal__scroll {
   overflow-x: auto;
   padding-bottom: var(--space-xs);
 }
 
+.streak-cal__grid {
+  display: flex;
+  gap: var(--space-md);
+  width: max-content;
+}
+
+.streak-cal__month {
+  display: flex;
+  flex-direction: column;
+  gap: $gap;
+}
+
+.streak-cal__weeks {
+  display: flex;
+  gap: $gap;
+}
+
+.streak-cal__week {
+  display: flex;
+  flex-direction: column;
+  gap: $gap;
+}
+
+.streak-cal__slot {
+  width: $cell;
+  height: $cell;
+}
+
+.streak-cal__month-label {
+  font-size: 0.68rem;
+  color: var(--color-text-muted);
+}
+
 .streak-cal__cell {
-  width: 11px;
-  height: 11px;
+  display: inline-block;
+  box-sizing: border-box;
+  width: $cell;
+  height: $cell;
+  padding: 0;
   border-radius: 2px;
   background: var(--color-bg-raised);
   border: 1px solid var(--color-border);
+  cursor: pointer;
 }
 
-.streak-cal__cell--filled {
-  background: var(--color-easy);
-  border-color: var(--color-easy);
+// Increasing intensities of the "easy" colour, by level.
+$level-1: 30%;
+$level-2: 50%;
+$level-3: 75%;
+$level-4: 100%;
+
+@mixin level($pct) {
+  background: color-mix(in srgb, var(--color-easy) $pct, transparent);
+  border-color: color-mix(in srgb, var(--color-easy) $pct, transparent);
 }
+
+.streak-cal__cell--l1 { @include level($level-1); }
+.streak-cal__cell--l2 { @include level($level-2); }
+.streak-cal__cell--l3 { @include level($level-3); }
+.streak-cal__cell--l4 { @include level($level-4); }
 
 .streak-cal__cell--frozen {
   background: var(--color-frozen);
   border-color: var(--color-frozen);
 }
 
-.streak-cal__key {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  margin: var(--space-sm) 0 0;
-  font-size: 0.78rem;
-  color: var(--color-text-muted);
+.streak-cal__cell--future {
+  opacity: 0.35;
+  background: transparent;
+  cursor: default;
 }
 
 .streak-cal__cell--today {
   box-shadow: 0 0 0 1px var(--color-accent);
 }
 
-.streak-cal__legend {
+.streak-cal__cell--selected {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.streak-cal__key {
+  display: flex;
+  align-items: center;
+  gap: $gap;
   margin: var(--space-sm) 0 0;
   font-size: 0.78rem;
   color: var(--color-text-muted);
+
+  .streak-cal__cell {
+    cursor: default;
+  }
+}
+
+.streak-cal__day {
+  list-style: none;
+  margin: var(--space-sm) 0 0;
+  padding: 0;
+  font-size: 0.85rem;
+
+  li {
+    display: flex;
+    gap: var(--space-xs);
+  }
 }

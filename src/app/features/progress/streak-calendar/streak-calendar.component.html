@@ -1,28 +1,74 @@
 <div class="streak-cal">
-  <div class="streak-cal__months" aria-hidden="true">
-    @for (col of monthColumns(); track $index) {
-      <span class="streak-cal__month">{{ col.label }}</span>
+  <div class="streak-cal__head">
+    <p class="streak-cal__stats">{{ header() }}</p>
+    @if (years().length > 1) {
+      <select
+        class="streak-cal__year"
+        aria-label="Year"
+        (change)="setYear($any($event.target).value)"
+      >
+        @for (y of years(); track y) {
+          <option [value]="y" [selected]="y === year()">{{ y }}</option>
+        }
+      </select>
     }
   </div>
-  <div class="streak-cal__grid" role="img" [attr.aria-label]="'Study-day heatmap, last ' + windowWeeks + ' weeks, since ' + since()">
-    @for (cell of cells(); track cell.date) {
-      <span
-        class="streak-cal__cell"
-        [class.streak-cal__cell--filled]="cell.studied"
-        [class.streak-cal__cell--frozen]="cell.frozen"
-        [class.streak-cal__cell--today]="cell.date === today()"
-        [attr.title]="cell.date + (cell.studied ? ' · studied' : cell.frozen ? ' · freeze used' : '')"
-      ></span>
-    }
+  <div class="streak-cal__scroll">
+    <div class="streak-cal__grid" role="group" [attr.aria-label]="'Study-day heatmap, ' + year()">
+      @for (block of months(); track block.month) {
+        <div class="streak-cal__month">
+          <div class="streak-cal__weeks">
+            @for (week of block.weeks; track $index) {
+              <div class="streak-cal__week">
+                @for (cell of week; track $index) {
+                  @if (cell; as c) {
+                    <button
+                      type="button"
+                      class="streak-cal__cell"
+                      [class]="'streak-cal__cell streak-cal__cell--l' + c.level"
+                      [class.streak-cal__cell--frozen]="c.frozen"
+                      [class.streak-cal__cell--future]="c.isFuture"
+                      [class.streak-cal__cell--today]="c.date === today()"
+                      [class.streak-cal__cell--selected]="c.date === selectedDate()"
+                      [disabled]="c.isFuture"
+                      [attr.aria-pressed]="c.date === selectedDate()"
+                      [attr.title]="titleFor(c)"
+                      [attr.aria-label]="titleFor(c)"
+                      (click)="selectCell(c)"
+                    ></button>
+                  } @else {
+                    <span class="streak-cal__slot"></span>
+                  }
+                }
+              </div>
+            }
+          </div>
+          <span class="streak-cal__month-label">{{ block.label }}</span>
+        </div>
+      }
+    </div>
   </div>
-  @if (hasFrozenCell()) {
-    <p class="streak-cal__key">
+  <div class="streak-cal__key" aria-hidden="true">
+    <span>Less</span>
+    @for (level of legendLevels; track level) {
+      <span class="streak-cal__cell" [class]="'streak-cal__cell streak-cal__cell--l' + level"></span>
+    }
+    <span>More</span>
+    @if (hasFrozenCell()) {
       <span class="streak-cal__cell streak-cal__cell--frozen"></span>
-      Freeze used
-    </p>
+      <span>Freeze used</span>
+    }
+  </div>
+  @if (dayRows().length) {
+    <ul class="streak-cal__day">
+      @for (row of dayRows(); track row.lcNumber) {
+        <li>
+          @if (row.glyph) {
+            <span class="streak-cal__glyph">{{ row.glyph }}</span>
+          }
+          <a [href]="row.url" target="_blank" rel="noopener">{{ row.lcNumber }}. {{ row.title }}</a>
+        </li>
+      }
+    </ul>
   }
-  <p class="streak-cal__legend">
-    last {{ windowWeeks }} weeks · since {{ since() }} · {{ studyDays().length }} study days total ·
-    current streak {{ current() }} · longest {{ longest() }}
-  </p>
 </div>

@@ -26,15 +26,26 @@
       >
         @for (b of bars(); track b.key; let i = $index) {
           <g class="wlchart__bar" [attr.transform]="'translate(' + xFor(i) + ', 0)'">
-            <rect
-              class="wlchart__planned"
-              x="0"
-              [attr.y]="yFor(b.planned ?? 0)"
-              [attr.width]="barWidth()"
-              [attr.height]="heightFor(b.planned ?? 0)"
-              rx="2"
-            />
-            @if (!b.isFuture) {
+            @if (isEmptyDay(b)) {
+              <rect
+                class="wlchart__empty"
+                x="0"
+                [attr.y]="emptyStubY"
+                [attr.width]="barWidth()"
+                [attr.height]="emptyStubHeight"
+                [attr.rx]="emptyStubRadius"
+              />
+            } @else {
+              <rect
+                class="wlchart__planned"
+                x="0"
+                [attr.y]="yFor(b.planned ?? 0)"
+                [attr.width]="barWidth()"
+                [attr.height]="heightFor(b.planned ?? 0)"
+                rx="2"
+              />
+            }
+            @if (!b.isFuture && !isEmptyDay(b)) {
               <rect
                 class="wlchart__done"
                 x="0"

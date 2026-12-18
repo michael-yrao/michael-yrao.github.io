@@ -18,7 +18,7 @@ import { RoadmapCoverageComponent } from '../roadmap-coverage/roadmap-coverage.c
 import { DEMO_REPO, RepoRef } from '../../../core/services/github-file.service';
 import { ProgressSummary, ProblemProgress, Comfort, RetiredProblem, Schedule } from '../../../core/models/progress.model';
 import { FIXED_TODAY, useFixedClock } from '../../../core/clock/testing';
-import { addDaysISO, currentWeekStart, weekdayShort } from '../../../core/utils/local-date';
+import { addDaysISO, currentWeekStart, shortMonthDay, weekdayShort } from '../../../core/utils/local-date';
 import { SOLUTION_LINK_MODE_STORAGE_KEY } from '../solution-link-mode';
 
 // A minimal, valid summary — enough for the 'ready' branch of every tab, including the two
@@ -1096,7 +1096,7 @@ describe('ProgressPageComponent', () => {
 
       openAttentionRows(fixture);
       const calendarToday = fixture.nativeElement.querySelector('.streak-cal__cell--today');
-      expect(calendarToday.getAttribute('title')).toContain(session);
+      expect(calendarToday.getAttribute('title')).toContain(`${shortMonthDay(session)}, ${session.slice(0, 4)}`);
       expect(fixture.nativeElement.querySelector('.gauge .card__sub').textContent).toContain(
         '0 overdue · 1 due today · 2 active',
       );

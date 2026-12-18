@@ -1,14 +1,12 @@
 import { TestBed } from '@angular/core/testing';
 
-import { useFixedClock } from '../../../core/clock/testing';
-import { WorkloadChartComponent, DAILY_WINDOW_DAYS } from './workload-chart.component';
+import { FIXED_TODAY, useFixedClock } from '../../../core/clock/testing';
+import { WorkloadChartComponent, DAILY_WINDOW_DAYS, fillDailyGaps } from './workload-chart.component';
 import { WorkloadDay } from '../../../core/models/progress.model';
 import { addDaysISO, weekStartISO } from '../../../core/utils/local-date';
 
 // A day far enough in the past that it can never collide with the fixed clock's "today".
 const BASE_DATE = '2020-01-01';
-// Far enough in the future that the fixed clock never reaches it.
-const FAR_FUTURE_DATE = '2099-01-05';
 
 function makeDay(overrides: Partial<WorkloadDay> = {}): WorkloadDay {
   return { date: BASE_DATE, planned: 5, done: 4, built: 5, partial: false, ...overrides };
@@ -66,15 +64,37 @@ describe('WorkloadChartComponent', () => {
 
   it('renders no done bar (planned outline only) for a day later than today', () => {
     const workload = [
-      makeDay({ date: addDaysISO(BASE_DATE, 0), done: 4 }),
-      makeDay({ date: FAR_FUTURE_DATE, planned: 6, done: 0 }),
+      makeDay({ date: addDaysISO(FIXED_TODAY, -1), done: 4 }),
+      makeDay({ date: addDaysISO(FIXED_TODAY, 1), planned: 6, done: 0 }),
     ];
     const fixture = createFixture(workload, 8, 3);
 
     const bars = fixture.nativeElement.querySelectorAll('.wlchart__bar');
     expect(bars[0].querySelector('.wlchart__done')).toBeTruthy();
-    expect(bars[1].querySelector('.wlchart__done')).toBeFalsy();
-    expect(bars[1].querySelector('.wlchart__planned')).toBeTruthy();
+    expect(bars[2].querySelector('.wlchart__done')).toBeFalsy();
+    expect(bars[2].querySelector('.wlchart__planned')).toBeTruthy();
+  });
+
+  it('fillDailyGaps adds an empty entry for a missing date between two entries', () => {
+    const first = makeDay({ date: BASE_DATE });
+    const last = makeDay({ date: addDaysISO(BASE_DATE, 2) });
+
+    const filled = fillDailyGaps([first, last], DAILY_WINDOW_DAYS);
+
+    expect(filled.map((d) => d.date)).toEqual([BASE_DATE, addDaysISO(BASE_DATE, 1), last.date]);
+    expect(filled[1]).toEqual({ date: addDaysISO(BASE_DATE, 1), planned: null, done: 0, built: 0, partial: false });
+  });
+
+  it('draws a stub for a day with nothing planned or done', () => {
+    const workload = [
+      makeDay({ date: BASE_DATE }),
+      makeDay({ date: addDaysISO(BASE_DATE, 2) }),
+    ];
+    const fixture = createFixture(workload);
+
+    const bars = fixture.nativeElement.querySelectorAll('.wlchart__bar');
+    expect(bars[1].querySelector('.wlchart__empty')).toBeTruthy();
+    expect(bars[0].querySelector('.wlchart__empty')).toBeFalsy();
   });
 
   it('the weekly toggle groups 14 daily entries into 2 bars whose <title> sums are right', () => {

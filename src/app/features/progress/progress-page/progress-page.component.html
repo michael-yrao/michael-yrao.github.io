@@ -406,12 +406,10 @@
             @if (d.studyDays) {
               <div class="card po-card">
                 <h2>Study-day calendar</h2>
-                <p class="card__sub">When did I practice? A filled cell is a study day.</p>
                 <app-streak-calendar
                   [studyDays]="d.studyDays"
                   [frozenDays]="streak.frozenDays ?? []"
-                  [current]="streak.current"
-                  [longest]="streak.longest"
+                  [problems]="details()"
                 />
               </div>
             }
