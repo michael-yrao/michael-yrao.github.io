@@ -53,8 +53,8 @@ export const DAILY_BAR_SPACING = 14;
 export const MONTH_GAP = 14;
 const CENTER_DIVISOR = 2;
 const DAILY_PAD_X = 32; // matches the component's padX
-const WEEKLY_BAR_WIDTH = 16;
-const WEEKLY_BAR_SPACING = 26;
+const WEEKLY_BAR_WIDTH = 10;
+const WEEKLY_BAR_SPACING = 16; // 53 bars fit a desktop card without scrolling
 
 const BAND_COLOR: Readonly<Record<WorkloadBand, string>> = {
   Light: 'var(--color-easy)',
@@ -180,10 +180,12 @@ export class WorkloadChartComponent {
     const floor = this.floor();
     const weeklyFloor = floor != null ? floor * DAYS_PER_WEEK : null;
     if (this.workload().length === 0) return [];
-    return groupByWeek(fillYear(this.workload(), this.year())).map((week, index) =>
+    const year = this.year();
+    const weeks = groupByWeek(fillYear(this.workload(), year));
+    return weeks.map((week, index) =>
       this.toBarDatum(
         week,
-        shortMonthDay(week.date),
+        weeklyLabel(week.date, index > 0 ? weeks[index - 1].date : null, year),
         false,
         weeklyCeiling,
         weeklyFloor,
@@ -313,6 +315,14 @@ export function fillYear(days: readonly WorkloadDay[], year: number): WorkloadDa
 /** The month abbreviation on a month's first day, else no label. */
 function dailyLabel(date: string): string {
   return date.slice(DAY_SLICE_START) === FIRST_OF_MONTH ? shortMonthDay(date).slice(0, MONTH_LABEL_LENGTH) : '';
+}
+
+/** The month abbreviation on the first in-year week whose Monday starts a new month, else no label. */
+function weeklyLabel(monday: string, previousMonday: string | null, year: number): string {
+  if (Number(monday.slice(0, YEAR_SLICE_END)) !== year) return '';
+  const month = monday.slice(MONTH_SLICE_START, MONTH_SLICE_END);
+  const isNewMonth = previousMonday === null || previousMonday.slice(MONTH_SLICE_START, MONTH_SLICE_END) !== month;
+  return isNewMonth ? shortMonthDay(monday).slice(0, MONTH_LABEL_LENGTH) : '';
 }
 
 /** Left edge of the `index`-th day bar: one `MONTH_GAP` per month already started after Jan. */

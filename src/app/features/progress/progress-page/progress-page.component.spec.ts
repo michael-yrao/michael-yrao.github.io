@@ -432,7 +432,7 @@ describe('ProgressPageComponent', () => {
     expect(fixture.nativeElement.querySelector('.hero__freezes')).toBeNull();
   });
 
-  it('renders the Workload card on the Activity tab when the summary carries workload, first and before the calendar', () => {
+  it('renders the Workload card on the Activity tab when the summary carries workload, after the calendar', () => {
     progress.data.set({
       ...makeSummary(),
       workload: [{ date: '2026-09-20', planned: 6, done: 5, built: 6, partial: false }],
@@ -447,10 +447,10 @@ describe('ProgressPageComponent', () => {
     expect(fixture.nativeElement.querySelector('app-workload-chart')).toBeTruthy();
 
     const firstCardHeading = panel.querySelector('.card h2') as HTMLElement;
-    expect(firstCardHeading.textContent).toBe('Workload');
+    expect(firstCardHeading.textContent).toBe('Study-day calendar');
     const workloadIndex = headings.findIndex((h) => h.textContent === 'Workload');
     const calendarIndex = headings.findIndex((h) => h.textContent === 'Study-day calendar');
-    expect(calendarIndex).toBeGreaterThan(workloadIndex);
+    expect(workloadIndex).toBeGreaterThan(calendarIndex);
   });
 
   it('omits the Workload card on the Activity tab when the summary carries no workload', () => {

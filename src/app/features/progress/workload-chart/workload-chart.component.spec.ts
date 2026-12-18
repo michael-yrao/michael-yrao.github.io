@@ -22,12 +22,14 @@ function createFixture(workload: WorkloadDay[], ceiling: number | null = null, f
   return fixture;
 }
 
-function clickWeeklyToggle(fixture: { nativeElement: HTMLElement; detectChanges: () => void }): void {
+function clickToggle(
+  fixture: { nativeElement: HTMLElement; detectChanges: () => void },
+  name: 'Daily' | 'Weekly',
+): void {
   const buttons = Array.from(
     fixture.nativeElement.querySelectorAll('.wlchart__toggle'),
   ) as HTMLButtonElement[];
-  const weekly = buttons.find((b) => b.textContent?.trim() === 'Weekly')!;
-  weekly.click();
+  buttons.find((b) => b.textContent?.trim() === name)!.click();
   fixture.detectChanges();
 }
 
@@ -44,6 +46,7 @@ describe('WorkloadChartComponent', () => {
       makeDay({ date: addDaysISO(BASE_DATE, 3), done: 9 }),
     ];
     const fixture = createFixture(workload, 8, 3);
+    clickToggle(fixture, 'Daily');
 
     const bars = fixture.nativeElement.querySelectorAll('.wlchart__bar');
     expect(bars[0].querySelector('.wlchart__done')?.getAttribute('fill')).toBe('var(--color-easy)');
@@ -58,6 +61,7 @@ describe('WorkloadChartComponent', () => {
       makeDay({ date: addDaysISO(FIXED_TODAY, 1), planned: 6, done: 0 }),
     ];
     const fixture = createFixture(workload, 8, 3);
+    clickToggle(fixture, 'Daily');
 
     const bars = fixture.nativeElement.querySelectorAll('.wlchart__bar');
     const past = bars[daysBetweenISO(BASE_DATE, addDaysISO(FIXED_TODAY, -1))];
@@ -102,6 +106,7 @@ describe('WorkloadChartComponent', () => {
       makeDay({ date: addDaysISO(BASE_DATE, 2) }),
     ];
     const fixture = createFixture(workload);
+    clickToggle(fixture, 'Daily');
 
     const bars = fixture.nativeElement.querySelectorAll('.wlchart__bar');
     expect(bars[1].querySelector('.wlchart__empty')).toBeTruthy();
@@ -120,8 +125,6 @@ describe('WorkloadChartComponent', () => {
     // Week 2 (i=7..13): planned 8+9+...+14 = 77, done 0.5*7 = 3.5.
     const fixture = createFixture(workload);
 
-    clickWeeklyToggle(fixture);
-
     const bars = fixture.nativeElement.querySelectorAll('.wlchart__bar');
     expect(bars[1].querySelector('title')?.textContent).toContain('planned 28');
     expect(bars[1].querySelector('title')?.textContent).toContain('done 3.5');
@@ -137,8 +140,6 @@ describe('WorkloadChartComponent', () => {
     ];
     const fixture = createFixture(workload);
 
-    clickWeeklyToggle(fixture);
-
     const titles = Array.from<Element>(fixture.nativeElement.querySelectorAll('.wlchart__bar title')).map(
       (t) => t.textContent ?? '',
     );
@@ -146,8 +147,22 @@ describe('WorkloadChartComponent', () => {
     expect(titles[titles.length - 1]).toContain('2026-12-28');
   });
 
+  it('labels weekly bars with the month on the first in-year Monday of each month only', () => {
+    const fixture = createFixture([makeDay({ date: BASE_DATE })]);
+
+    const bars = Array.from<Element>(fixture.nativeElement.querySelectorAll('.wlchart__bar'));
+    const labelOf = (bar: Element): string | undefined => bar.querySelector('.wlchart__label')?.textContent ?? undefined;
+    const janBar = bars.findIndex((b) => b.querySelector('title')?.textContent?.startsWith('2026-01-05'));
+    const labels = bars.map(labelOf).filter((l) => l !== undefined);
+
+    expect(labelOf(bars[0])).toBeUndefined();
+    expect(labelOf(bars[janBar])).toBe('Jan');
+    expect(labels).toEqual(['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']);
+  });
+
   it('adds MONTH_GAP before February and labels its first bar', () => {
     const fixture = createFixture([makeDay({ date: BASE_DATE })]);
+    clickToggle(fixture, 'Daily');
     const component = fixture.componentInstance;
     const jan31 = daysBetweenISO(BASE_DATE, '2026-01-31');
     const feb1 = jan31 + 1;
@@ -170,6 +185,7 @@ describe('WorkloadChartComponent', () => {
     it('names the chosen older year in the aria summary, keeping the view', () => {
       const fixture = createFixture([makeDay({ date: '2025-03-01' }), makeDay({ date: BASE_DATE })]);
       expect(select(fixture).options.length).toBe(2);
+      clickToggle(fixture, 'Daily');
 
       select(fixture).value = '2025';
       select(fixture).dispatchEvent(new Event('change'));
@@ -204,8 +220,6 @@ describe('WorkloadChartComponent', () => {
     const workload = [makeDay({ date: addDaysISO(BASE_DATE, 0) })];
     const fixture = createFixture(workload, 8.1, 3);
 
-    clickWeeklyToggle(fixture);
-
     const tick = fixture.nativeElement.querySelector('.wlchart__ceiling-tick')?.textContent;
     expect(tick).toBe('56.7');
     const legendText = fixture.nativeElement.querySelector('.wlchart__legend')?.textContent ?? '';
@@ -230,6 +244,7 @@ describe('WorkloadChartComponent', () => {
   it('places the ceiling tick outside the bars, in the right gutter, and names the line in the legend', () => {
     const workload = Array.from({ length: 3 }, (_, i) => makeDay({ date: addDaysISO(BASE_DATE, i) }));
     const fixture = createFixture(workload, 8, 3);
+    clickToggle(fixture, 'Daily');
 
     const tick = fixture.nativeElement.querySelector('.wlchart__ceiling-tick')!;
     const component = fixture.componentInstance;
@@ -248,7 +263,7 @@ describe('WorkloadChartComponent', () => {
     const svg = fixture.nativeElement.querySelector('svg');
     expect(svg?.getAttribute('role')).toBe('img');
     const label = svg?.getAttribute('aria-label');
-    expect(label).toBe('Daily workload, 2026: planned 6 units, done 5');
+    expect(label).toBe('Weekly workload, 2026: planned 6 units, done 5');
   });
 
   it('renders the "Nothing to chart yet" hint and no chart for an empty input', () => {

@@ -3,15 +3,15 @@
     <button
       type="button"
       class="wlchart__toggle"
-      [class.wlchart__toggle--active]="view() === 'daily'"
-      (click)="setView('daily')"
-    >Daily</button>
-    <button
-      type="button"
-      class="wlchart__toggle"
       [class.wlchart__toggle--active]="view() === 'weekly'"
       (click)="setView('weekly')"
     >Weekly</button>
+    <button
+      type="button"
+      class="wlchart__toggle"
+      [class.wlchart__toggle--active]="view() === 'daily'"
+      (click)="setView('daily')"
+    >Daily</button>
     <select
       class="wlchart__year"
       aria-label="Year"

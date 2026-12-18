@@ -18,7 +18,7 @@ export class ProgressViewStateService {
    *  stacked. */
   readonly scheduleExpanded = signal(false);
   /** The Workload chart's daily/weekly toggle. */
-  readonly workloadView = signal<ChartView>('daily');
+  readonly workloadView = signal<ChartView>('weekly');
   /** The Workload chart's selected year; null = today's year. */
   readonly workloadYear = signal<number | null>(null);
   /** The study-day heatmap's selected year; null = today's year. */

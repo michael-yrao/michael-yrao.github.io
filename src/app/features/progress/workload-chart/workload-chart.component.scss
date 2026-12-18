@@ -39,8 +39,8 @@
   font-weight: 700;
 }
 
-// Horizontal scroller, not a shrink-to-fit SVG: at up to 56 daily bars the chart is wider
-// than most cards, and scaling it down via `width: 100%` would shrink the 7px/8px labels
+// Horizontal scroller, not a shrink-to-fit SVG: a year of daily bars is wider than most
+// cards (weekly fits a desktop card), and scaling it down via `width: 100%` would shrink the 7px/8px labels
 // below legibility. The SVG renders at its own intrinsic width/height (1 viewBox unit = 1
 // CSS px) and this wrapper scrolls instead.
 .wlchart__scroll {
