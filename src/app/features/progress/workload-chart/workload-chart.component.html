@@ -12,10 +12,19 @@
       [class.wlchart__toggle--active]="view() === 'weekly'"
       (click)="setView('weekly')"
     >Weekly</button>
+    <select
+      class="wlchart__year"
+      aria-label="Year"
+      (change)="setYear($any($event.target).value)"
+    >
+      @for (y of years(); track y) {
+        <option [value]="y" [selected]="y === year()">{{ y }}</option>
+      }
+    </select>
   </div>
 
   @if (bars().length) {
-    <div class="wlchart__scroll">
+    <div class="wlchart__scroll" #scroller>
       <svg
         class="wlchart__svg"
         [attr.width]="width()"
@@ -57,7 +66,7 @@
               />
             }
             <title>{{ tooltipFor(b) }}</title>
-            @if (showLabel(i)) {
+            @if (b.label) {
               <text
                 class="wlchart__label"
                 [attr.x]="barWidth() / 2"

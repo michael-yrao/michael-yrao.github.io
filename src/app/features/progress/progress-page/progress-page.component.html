@@ -397,7 +397,7 @@
                 <h2>Workload</h2>
                 <p class="card__sub">Planned vs completed effort units, by day or by week.</p>
                 <app-workload-chart
-                  [workload]="d.workload!"
+                  [workload]="detailsWorkload() ?? d.workload!"
                   [ceiling]="d.effortCeiling ?? null"
                   [floor]="d.effortFloor ?? null"
                 />

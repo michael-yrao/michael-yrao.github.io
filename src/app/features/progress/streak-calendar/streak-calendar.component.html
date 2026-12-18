@@ -1,17 +1,15 @@
 <div class="streak-cal">
   <div class="streak-cal__head">
     <p class="streak-cal__stats">{{ header() }}</p>
-    @if (years().length > 1) {
-      <select
-        class="streak-cal__year"
-        aria-label="Year"
-        (change)="setYear($any($event.target).value)"
-      >
-        @for (y of years(); track y) {
-          <option [value]="y" [selected]="y === year()">{{ y }}</option>
-        }
-      </select>
-    }
+    <select
+      class="streak-cal__year"
+      aria-label="Year"
+      (change)="setYear($any($event.target).value)"
+    >
+      @for (y of years(); track y) {
+        <option [value]="y" [selected]="y === year()">{{ y }}</option>
+      }
+    </select>
   </div>
   <div class="streak-cal__scroll">
     <div class="streak-cal__grid" role="group" [attr.aria-label]="'Study-day heatmap, ' + year()">

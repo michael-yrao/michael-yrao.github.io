@@ -1,12 +1,12 @@
 import { TestBed } from '@angular/core/testing';
 
 import { FIXED_TODAY, useFixedClock } from '../../../core/clock/testing';
-import { WorkloadChartComponent, DAILY_WINDOW_DAYS, fillDailyGaps } from './workload-chart.component';
+import { WorkloadChartComponent, DAILY_BAR_SPACING, MONTH_GAP, fillYear } from './workload-chart.component';
 import { WorkloadDay } from '../../../core/models/progress.model';
-import { addDaysISO, weekStartISO } from '../../../core/utils/local-date';
+import { addDaysISO, daysBetweenISO, weekStartISO } from '../../../core/utils/local-date';
 
-// A day far enough in the past that it can never collide with the fixed clock's "today".
-const BASE_DATE = '2020-01-01';
+// Jan 1 of the fixed clock's year: the daily view's first bar, so entry N is bar N.
+const BASE_DATE = '2026-01-01';
 
 function makeDay(overrides: Partial<WorkloadDay> = {}): WorkloadDay {
   return { date: BASE_DATE, planned: 5, done: 4, built: 5, partial: false, ...overrides };
@@ -34,16 +34,6 @@ function clickWeeklyToggle(fixture: { nativeElement: HTMLElement; detectChanges:
 useFixedClock();
 
 describe('WorkloadChartComponent', () => {
-  it('renders one bar per entry, capped to the last DAILY_WINDOW_DAYS days of entries', () => {
-    const extraDays = 4;
-    const workload = Array.from({ length: DAILY_WINDOW_DAYS + extraDays }, (_, i) =>
-      makeDay({ date: addDaysISO(BASE_DATE, i) }),
-    );
-    const fixture = createFixture(workload);
-
-    expect(fixture.nativeElement.querySelectorAll('.wlchart__bar').length).toBe(DAILY_WINDOW_DAYS);
-  });
-
   it("bands a done bar's fill by workloadBand against the given ceiling/floor", () => {
     // ceiling 8, floor 3: 2 <= floor -> Light; 5 is between floor and 0.9*8=7.2 -> Moderate;
     // 7.5 >= 7.2 -> Heavy; 9 > 8 -> Over.
@@ -70,19 +60,40 @@ describe('WorkloadChartComponent', () => {
     const fixture = createFixture(workload, 8, 3);
 
     const bars = fixture.nativeElement.querySelectorAll('.wlchart__bar');
-    expect(bars[0].querySelector('.wlchart__done')).toBeTruthy();
-    expect(bars[2].querySelector('.wlchart__done')).toBeFalsy();
-    expect(bars[2].querySelector('.wlchart__planned')).toBeTruthy();
+    const past = bars[daysBetweenISO(BASE_DATE, addDaysISO(FIXED_TODAY, -1))];
+    const future = bars[daysBetweenISO(BASE_DATE, addDaysISO(FIXED_TODAY, 1))];
+    expect(past.querySelector('.wlchart__done')).toBeTruthy();
+    expect(future.querySelector('.wlchart__done')).toBeFalsy();
+    expect(future.querySelector('.wlchart__planned')).toBeTruthy();
   });
 
-  it('fillDailyGaps adds an empty entry for a missing date between two entries', () => {
-    const first = makeDay({ date: BASE_DATE });
-    const last = makeDay({ date: addDaysISO(BASE_DATE, 2) });
-
-    const filled = fillDailyGaps([first, last], DAILY_WINDOW_DAYS);
-
-    expect(filled.map((d) => d.date)).toEqual([BASE_DATE, addDaysISO(BASE_DATE, 1), last.date]);
-    expect(filled[1]).toEqual({ date: addDaysISO(BASE_DATE, 1), planned: null, done: 0, built: 0, partial: false });
+  describe('fillYear', () => {
+    const entry = makeDay({ date: '2026-03-05' });
+    const otherYear = makeDay({ date: '2025-12-31' });
+    const cases: { name: string; actual: () => unknown; expected: unknown }[] = [
+      {
+        name: '2026 runs Jan 1 to Dec 31 in 365 entries',
+        actual: () => {
+          const days = fillYear([], 2026);
+          return [days.length, days[0].date, days[days.length - 1].date];
+        },
+        expected: [365, '2026-01-01', '2026-12-31'],
+      },
+      { name: '2028 has 366 entries', actual: () => fillYear([], 2028).length, expected: 366 },
+      {
+        name: 'a date with no entry is the empty entry',
+        actual: () => fillYear([entry], 2026).find((d) => d.date === '2026-03-06'),
+        expected: { date: '2026-03-06', planned: null, done: 0, built: 0, partial: false },
+      },
+      {
+        name: 'an entry from another year is excluded',
+        actual: () => fillYear([otherYear, entry], 2026).filter((d) => d.planned !== null).map((d) => d.date),
+        expected: ['2026-03-05'],
+      },
+    ];
+    it.each(cases)('$name', ({ actual, expected }) => {
+      expect(actual()).toEqual(expected);
+    });
   });
 
   it('draws a stub for a day with nothing planned or done', () => {
@@ -100,7 +111,8 @@ describe('WorkloadChartComponent', () => {
   it('the weekly toggle groups 14 daily entries into 2 bars whose <title> sums are right', () => {
     // A Monday derived from weekStartISO itself (not a memorized calendar fact), so 14
     // consecutive days from it split into exactly 2 Mon-Sun ISO weeks.
-    const monday = weekStartISO(BASE_DATE);
+    // The first full 2026 week (the week of Jan 1 is partial, so it is bar 0).
+    const monday = addDaysISO(weekStartISO(BASE_DATE), 7);
     const workload = Array.from({ length: 14 }, (_, i) =>
       makeDay({ date: addDaysISO(monday, i), planned: i + 1, done: 0.5 }),
     );
@@ -111,24 +123,61 @@ describe('WorkloadChartComponent', () => {
     clickWeeklyToggle(fixture);
 
     const bars = fixture.nativeElement.querySelectorAll('.wlchart__bar');
-    expect(bars.length).toBe(2);
-    expect(bars[0].querySelector('title')?.textContent).toContain('planned 28');
-    expect(bars[0].querySelector('title')?.textContent).toContain('done 3.5');
-    expect(bars[1].querySelector('title')?.textContent).toContain('planned 77');
+    expect(bars[1].querySelector('title')?.textContent).toContain('planned 28');
     expect(bars[1].querySelector('title')?.textContent).toContain('done 3.5');
+    expect(bars[2].querySelector('title')?.textContent).toContain('planned 77');
+    expect(bars[2].querySelector('title')?.textContent).toContain('done 3.5');
   });
 
-  it('keeps the daily view intrinsic width legible (under 1000 units) for a full 56-bar window', () => {
-    const workload = Array.from({ length: DAILY_WINDOW_DAYS }, (_, i) =>
-      makeDay({ date: addDaysISO(BASE_DATE, i) }),
-    );
+  it('groups the weekly view by year: the first week sums only Jan 1-4, the last starts Dec 28', () => {
+    const workload = [
+      makeDay({ date: '2025-12-30', planned: 9, done: 9 }),
+      makeDay({ date: '2026-01-01', planned: 2, done: 1 }),
+      makeDay({ date: '2026-01-04', planned: 3, done: 1 }),
+    ];
     const fixture = createFixture(workload);
 
-    const svg = fixture.nativeElement.querySelector('svg')!;
-    expect(Number(svg.getAttribute('width'))).toBeLessThan(1000);
-    // The intrinsic width/height match the viewBox — 1 viewBox unit = 1 CSS px, so the
-    // labels never get scaled down by a shrink-to-fit `width: 100%` SVG.
-    expect(svg.getAttribute('viewBox')).toBe(`0 0 ${svg.getAttribute('width')} ${svg.getAttribute('height')}`);
+    clickWeeklyToggle(fixture);
+
+    const titles = Array.from<Element>(fixture.nativeElement.querySelectorAll('.wlchart__bar title')).map(
+      (t) => t.textContent ?? '',
+    );
+    expect(titles[0]).toContain('2025-12-29 · planned 5 · done 2');
+    expect(titles[titles.length - 1]).toContain('2026-12-28');
+  });
+
+  it('adds MONTH_GAP before February and labels its first bar', () => {
+    const fixture = createFixture([makeDay({ date: BASE_DATE })]);
+    const component = fixture.componentInstance;
+    const jan31 = daysBetweenISO(BASE_DATE, '2026-01-31');
+    const feb1 = jan31 + 1;
+
+    expect(component.xFor(feb1)).toBe(component.xFor(jan31) + DAILY_BAR_SPACING + MONTH_GAP);
+    const bars = fixture.nativeElement.querySelectorAll('.wlchart__bar');
+    expect(bars[feb1].querySelector('.wlchart__label')?.textContent).toBe('Feb');
+  });
+
+  describe('year select', () => {
+    const select = (fixture: ReturnType<typeof createFixture>): HTMLSelectElement =>
+      fixture.nativeElement.querySelector('select[aria-label="Year"]');
+
+    it('is present with one option when all data is in one year', () => {
+      const fixture = createFixture([makeDay({ date: BASE_DATE })]);
+
+      expect(select(fixture).options.length).toBe(1);
+    });
+
+    it('names the chosen older year in the aria summary, keeping the view', () => {
+      const fixture = createFixture([makeDay({ date: '2025-03-01' }), makeDay({ date: BASE_DATE })]);
+      expect(select(fixture).options.length).toBe(2);
+
+      select(fixture).value = '2025';
+      select(fixture).dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+
+      const label = fixture.nativeElement.querySelector('svg').getAttribute('aria-label');
+      expect(label).toBe('Daily workload, 2025: planned 5 units, done 4');
+    });
   });
 
   it('shows the four band names (Light/Moderate/Heavy/Over) in the legend when a ceiling is given', () => {
@@ -184,7 +233,7 @@ describe('WorkloadChartComponent', () => {
 
     const tick = fixture.nativeElement.querySelector('.wlchart__ceiling-tick')!;
     const component = fixture.componentInstance;
-    const lastBarIndex = workload.length - 1;
+    const lastBarIndex = component.bars().length - 1;
     const lastBarRightEdge = component.xFor(lastBarIndex) + component.barWidth();
     expect(Number(tick.getAttribute('x'))).toBeGreaterThan(lastBarRightEdge);
 
@@ -199,9 +248,7 @@ describe('WorkloadChartComponent', () => {
     const svg = fixture.nativeElement.querySelector('svg');
     expect(svg?.getAttribute('role')).toBe('img');
     const label = svg?.getAttribute('aria-label');
-    expect(label).toContain('Daily workload, last 1 days');
-    expect(label).toContain('planned 6');
-    expect(label).toContain('done 5');
+    expect(label).toBe('Daily workload, 2026: planned 6 units, done 5');
   });
 
   it('renders the "Nothing to chart yet" hint and no chart for an empty input', () => {

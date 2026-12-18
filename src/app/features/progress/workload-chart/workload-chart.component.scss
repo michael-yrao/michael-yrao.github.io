@@ -23,6 +23,15 @@
   &:hover, &:focus-visible { border-color: var(--color-accent); color: var(--color-text); outline: none; }
 }
 
+.wlchart__year {
+  margin-left: auto;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-raised);
+  color: var(--color-text-muted);
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+}
+
 .wlchart__toggle--active {
   border-color: var(--color-accent);
   background: var(--color-accent-dim);
@@ -41,6 +50,8 @@
 
 .wlchart__svg {
   display: block;
+  // Overrides the global `svg { max-width: 100% }`, which would shrink the year to fit.
+  max-width: none;
 }
 
 // The target line reads in the theme's full text colour, not the muted one — it is the

@@ -8,6 +8,7 @@ import {
   Schedule,
   ScheduleHistory,
   TrophyGraduateSummary,
+  WorkloadDay,
   PROGRESS_SCHEMA_VERSION,
 } from '../models/progress.model';
 import { contractVersionProblem } from '../contracts/contract-version';
@@ -118,6 +119,9 @@ export class ProgressService {
   readonly refreshError = signal<string | null>(null);
 
   readonly details = signal<ProblemProgress[] | null>(null);
+  /** The full, uncapped `workload[]` from progress.json (the summary's copy is windowed);
+   *  null until details load, or when the file has none. */
+  readonly detailsWorkload = signal<WorkloadDay[] | null>(null);
   readonly detailsStatus = signal<LoadStatus>('idle');
   /** The repo `details` were loaded from; null until a load succeeds. */
   readonly detailsSource = signal<RepoRef | null>(null);
@@ -415,6 +419,7 @@ export class ProgressService {
           return;
         }
         this.details.set(result.problems);
+        this.detailsWorkload.set(Array.isArray(result.workload) ? result.workload : null);
         this.detailsSource.set(ref);
         this.detailsStatus.set('ready');
       });

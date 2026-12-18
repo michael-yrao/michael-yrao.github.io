@@ -1,10 +1,20 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  afterRenderEffect,
+  computed,
+  inject,
+  input,
+  viewChild,
+} from '@angular/core';
 
 import { WorkloadDay } from '../../../core/models/progress.model';
 import { SessionClock } from '../../../core/clock/session-clock.service';
 import { addDaysISO, shortMonthDay, weekStartISO } from '../../../core/utils/local-date';
 import { WorkloadBand, workloadBand } from '../../../core/utils/workload-band';
 import { ChartView, ProgressViewStateService } from '../progress-view-state.service';
+import { isoOf, yearsWithData } from '../streak-calendar/year-heatmap';
 
 /** One rendered bar-pair (an outline "planned" rect layered under a solid "done" rect) — the
  *  same shape for both the daily and weekly series, so one template renders both. */
@@ -17,23 +27,32 @@ interface BarDatum {
   readonly partial: boolean;
   readonly isFuture: boolean;
   readonly band: WorkloadBand | null;
+  /** Left edge in viewBox units — precomputed so month gaps shift every later bar. */
+  readonly x: number;
 }
 
-export const DAILY_WINDOW_DAYS = 56;
-export const WEEKLY_WINDOW_WEEKS = 12;
 const DAYS_PER_WEEK = 7;
+const YEAR_SLICE_END = 4;
+const MONTH_SLICE_START = 5;
+const MONTH_SLICE_END = 7;
+const DAY_SLICE_START = 8;
+const FIRST_OF_MONTH = '01';
+const MONTH_LABEL_LENGTH = 3;
+const LAST_MONTH_INDEX = 11;
+const LAST_DAY_OF_YEAR = 31;
 /** Height (viewBox units) of the stub drawn for a day with nothing planned or done. */
 export const EMPTY_STUB_HEIGHT = 2;
 const EMPTY_STUB_RADIUS = 1;
-const DAILY_LABEL_STRIDE = 7; // every 7th bar labeled in the daily view (weekly labels every bar)
 
-// Per-view bar geometry (viewBox units). The daily view can have up to DAILY_WINDOW_DAYS (56)
-// bars in one row — at the weekly view's spacing that would come to 1520 units, far wider than
-// the card. A narrower daily slot keeps the full 56-bar row close to the weekly view's own
-// width; the SVG renders at its intrinsic size inside an overflow-x scroll wrapper, so labels
-// never shrink below their 7px design size.
+// Per-view bar geometry (viewBox units). The daily view is a full year of bars in one row;
+// the SVG renders at its intrinsic size inside an overflow-x scroll wrapper, so labels never
+// shrink below their 7px design size.
 const DAILY_BAR_WIDTH = 10;
-const DAILY_BAR_SPACING = 14;
+export const DAILY_BAR_SPACING = 14;
+/** Extra horizontal space before the first bar of each month except January (daily view). */
+export const MONTH_GAP = 14;
+const CENTER_DIVISOR = 2;
+const DAILY_PAD_X = 32; // matches the component's padX
 const WEEKLY_BAR_WIDTH = 16;
 const WEEKLY_BAR_SPACING = 26;
 
@@ -61,9 +80,8 @@ function sumUnits(bars: readonly BarDatum[], pick: (b: BarDatum) => number): num
 
 /**
  * The Activity tab's workload chart — planned (schedule header) vs completed (struck rows,
- * re-priced under the CURRENT cse.config.yml) effort units, either per day (last
- * `DAILY_WINDOW_DAYS` days of entries) or per week (last `WEEKLY_WINDOW_WEEKS` ISO weeks,
- * Monday-start). Inline SVG, same bar-in-bar encoding as the Overview schedule card's own
+ * re-priced under the CURRENT cse.config.yml) effort units for one selected year, either per
+ * day (every calendar day) or per week (ISO weeks, Monday-start). Inline SVG, same bar-in-bar encoding as the Overview schedule card's own
  * workload bar (`workloadBand`): an outline planned bar with a solid done bar layered on top,
  * the done bar's fill naming its band (Light/Moderate/Heavy) exactly like that card's.
  *
@@ -90,8 +108,34 @@ export class WorkloadChartComponent {
     this.view.set(next);
   }
 
+  readonly year = computed(
+    () => this.viewState.workloadYear() ?? Number(this.clock.today().slice(0, YEAR_SLICE_END)),
+  );
+  readonly years = computed(() =>
+    yearsWithData(
+      this.workload().map((day) => day.date),
+      this.clock.today(),
+    ),
+  );
+
+  setYear(value: string): void {
+    this.viewState.workloadYear.set(Number(value));
+  }
+
+  private readonly scroller = viewChild<ElementRef<HTMLElement>>('scroller');
+
+  constructor() {
+    // Opens the daily view with today's bar roughly centred; any other year opens at Jan.
+    afterRenderEffect(() => {
+      const el = this.scroller()?.nativeElement;
+      const todayX = this.todayX();
+      if (!el) return;
+      el.scrollLeft = todayX == null ? 0 : Math.max(0, todayX - el.clientWidth / CENTER_DIVISOR);
+    });
+  }
+
   // ── Layout (viewBox units — fixed proportions like problem-timeline.component.ts) ──────
-  readonly padX = 32;
+  readonly padX = DAILY_PAD_X;
   // The ceiling line no longer carries a label inside the plot, but it still needs a right
   // gutter of its own — outside the bars — for the axis tick that replaces that label.
   readonly padRight = 36;
@@ -118,8 +162,16 @@ export class WorkloadChartComponent {
     const today = this.clock.today();
     const ceiling = this.ceiling();
     const floor = this.floor();
-    return fillDailyGaps(this.workload(), DAILY_WINDOW_DAYS)
-      .map((day) => this.toBarDatum(day, shortMonthDay(day.date), day.date > today, ceiling, floor));
+    if (this.workload().length === 0) return [];
+    return fillYear(this.workload(), this.year()).map((day, index) =>
+      this.toBarDatum(day, dailyLabel(day.date), day.date > today, ceiling, floor, dailyX(day.date, index)),
+    );
+  });
+
+  private readonly todayX = computed<number | null>(() => {
+    if (this.view() !== 'daily') return null;
+    const bar = this.bars().find((b) => b.key === this.clock.today());
+    return bar ? bar.x + DAILY_BAR_WIDTH / CENTER_DIVISOR : null;
   });
 
   private readonly weeklyBars = computed<BarDatum[]>(() => {
@@ -127,10 +179,17 @@ export class WorkloadChartComponent {
     const weeklyCeiling = ceiling != null ? ceiling * DAYS_PER_WEEK : null;
     const floor = this.floor();
     const weeklyFloor = floor != null ? floor * DAYS_PER_WEEK : null;
-    const weeks = groupByWeek(this.workload());
-    return weeks
-      .slice(-WEEKLY_WINDOW_WEEKS)
-      .map((week) => this.toBarDatum(week, shortMonthDay(week.date), false, weeklyCeiling, weeklyFloor));
+    if (this.workload().length === 0) return [];
+    return groupByWeek(fillYear(this.workload(), this.year())).map((week, index) =>
+      this.toBarDatum(
+        week,
+        shortMonthDay(week.date),
+        false,
+        weeklyCeiling,
+        weeklyFloor,
+        this.padX + index * WEEKLY_BAR_SPACING,
+      ),
+    );
   });
 
   readonly bars = computed<BarDatum[]>(() => (this.view() === 'daily' ? this.dailyBars() : this.weeklyBars()));
@@ -141,6 +200,7 @@ export class WorkloadChartComponent {
     isFuture: boolean,
     ceiling: number | null,
     floor: number | null,
+    x: number,
   ): BarDatum {
     const band = !isFuture && ceiling != null && ceiling > 0 ? workloadBand(entry.done, ceiling, floor) : null;
     return {
@@ -152,12 +212,15 @@ export class WorkloadChartComponent {
       partial: entry.partial,
       isFuture,
       band,
+      x,
     };
   }
 
-  readonly width = computed(() =>
-    Math.max(this.minW, this.padX + this.padRight + this.barSpacing() * this.bars().length),
-  );
+  readonly width = computed(() => {
+    const bars = this.bars();
+    const lastX = bars.length ? bars[bars.length - 1].x : this.padX;
+    return Math.max(this.minW, lastX + this.barSpacing() + this.padRight);
+  });
 
   private readonly ceilingLine = computed<number | null>(() => {
     const c = this.ceiling();
@@ -201,7 +264,7 @@ export class WorkloadChartComponent {
   }
 
   xFor(index: number): number {
-    return this.padX + index * this.barSpacing();
+    return this.bars()[index].x;
   }
 
   yFor(value: number): number {
@@ -213,10 +276,6 @@ export class WorkloadChartComponent {
   }
 
   readonly labelY = this.padTop + this.plotH + this.labelGapY;
-
-  showLabel(index: number): boolean {
-    return this.view() === 'weekly' || index % DAILY_LABEL_STRIDE === 0;
-  }
 
   colorFor(bar: BarDatum): string {
     return bar.band ? BAND_COLOR[bar.band] : UNBANDED_DONE_COLOR;
@@ -232,29 +291,34 @@ export class WorkloadChartComponent {
   readonly summary = computed(() => {
     const bars = this.bars();
     const label = this.view() === 'daily' ? 'Daily' : 'Weekly';
-    const unit = this.view() === 'daily' ? 'days' : 'weeks';
     const planned = sumUnits(bars, (b) => b.planned ?? 0);
     const done = sumUnits(bars, (b) => b.done);
-    return `${label} workload, last ${bars.length} ${unit}: planned ${planned} units, done ${done}`;
+    return `${label} workload, ${this.year()}: planned ${planned} units, done ${done}`;
   });
 }
 
-/** The continuous run of calendar days ending at the last entry's date, `windowDays` long (or
- *  from the first entry when the history is shorter). A date with no entry becomes an empty
- *  one (`planned: null`, nothing done or built). Expects `days` sorted by date; builds new
- *  objects and never mutates the input. */
-export function fillDailyGaps(days: readonly WorkloadDay[], windowDays: number): WorkloadDay[] {
-  if (days.length === 0) return [];
+/** One entry per calendar day of `year` (Jan 1 to Dec 31). A date with no entry becomes an
+ *  empty one (`planned: null`, nothing done or built); entries from other years are left out.
+ *  Builds new objects and never mutates the input. */
+export function fillYear(days: readonly WorkloadDay[], year: number): WorkloadDay[] {
   const byDate = new Map(days.map((day) => [day.date, day]));
-  const last = days[days.length - 1].date;
-  const windowStart = addDaysISO(last, -(windowDays - 1));
-  const first = days[0].date;
-  const start = first > windowStart ? first : windowStart;
+  const last = isoOf(year, LAST_MONTH_INDEX, LAST_DAY_OF_YEAR);
   const filled: WorkloadDay[] = [];
-  for (let date = start; date <= last; date = addDaysISO(date, 1)) {
+  for (let date = isoOf(year, 0, 1); date <= last; date = addDaysISO(date, 1)) {
     filled.push(byDate.get(date) ?? { date, planned: null, done: 0, built: 0, partial: false });
   }
   return filled;
+}
+
+/** The month abbreviation on a month's first day, else no label. */
+function dailyLabel(date: string): string {
+  return date.slice(DAY_SLICE_START) === FIRST_OF_MONTH ? shortMonthDay(date).slice(0, MONTH_LABEL_LENGTH) : '';
+}
+
+/** Left edge of the `index`-th day bar: one `MONTH_GAP` per month already started after Jan. */
+function dailyX(date: string, index: number): number {
+  const monthsAfterJan = Number(date.slice(MONTH_SLICE_START, MONTH_SLICE_END)) - 1;
+  return DAILY_PAD_X + index * DAILY_BAR_SPACING + monthsAfterJan * MONTH_GAP;
 }
 
 /** Groups daily entries into one summed `WorkloadDay` per ISO (Monday-start) week — nulls in

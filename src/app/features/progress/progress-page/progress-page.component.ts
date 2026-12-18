@@ -104,6 +104,7 @@ export class ProgressPageComponent {
   readonly detailsError = this.progress.detailsError;
   readonly detailsRefreshing = this.progress.detailsRefreshing;
   readonly details = this.progress.details;
+  readonly detailsWorkload = this.progress.detailsWorkload;
   // LeetCode numbers saved today but not yet folded into the summary — the board's third state.
   readonly pending = this.progress.pending;
   // The unrated and refused subsets of today's saves, drawn on the board's rows.

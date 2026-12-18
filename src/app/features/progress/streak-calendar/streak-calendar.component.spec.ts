@@ -79,10 +79,10 @@ describe('StreakCalendarComponent hover titles', () => {
 });
 
 describe('StreakCalendarComponent year select', () => {
-  it('is absent when all data is in one year', () => {
+  it('is present with one option when all data is in one year', () => {
     const fixture = create({ studyDays: [addDaysISO(FIXED_TODAY, -1)] });
 
-    expect(fixture.nativeElement.querySelector('select[aria-label="Year"]')).toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('select[aria-label="Year"] option').length).toBe(1);
     // No problems input: the problem total is unknown, so the header omits it.
     expect(fixture.nativeElement.querySelector('.streak-cal__stats').textContent).toBe(
       '1 active day · max streak 1',

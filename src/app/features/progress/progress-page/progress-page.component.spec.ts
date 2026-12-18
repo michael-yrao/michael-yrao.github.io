@@ -16,7 +16,7 @@ import { TodayBoardComponent } from '../today-board/today-board.component';
 import { TechniqueListComponent } from '../technique-list/technique-list.component';
 import { RoadmapCoverageComponent } from '../roadmap-coverage/roadmap-coverage.component';
 import { DEMO_REPO, RepoRef } from '../../../core/services/github-file.service';
-import { ProgressSummary, ProblemProgress, Comfort, RetiredProblem, Schedule } from '../../../core/models/progress.model';
+import { ProgressSummary, ProblemProgress, Comfort, RetiredProblem, Schedule, WorkloadDay } from '../../../core/models/progress.model';
 import { FIXED_TODAY, useFixedClock } from '../../../core/clock/testing';
 import { addDaysISO, currentWeekStart, shortMonthDay, weekdayShort } from '../../../core/utils/local-date';
 import { SOLUTION_LINK_MODE_STORAGE_KEY } from '../solution-link-mode';
@@ -193,6 +193,7 @@ function makeProgressServiceStub() {
     detailsError: signal<string | null>(null),
     detailsRefreshing: signal(false),
     details: signal<ProblemProgress[] | null>(null),
+    detailsWorkload: signal<WorkloadDay[] | null>(null),
 
     history: signal<Schedule[] | null>(null),
     historyStatus: signal<'idle' | 'loading' | 'ready' | 'error'>('idle'),

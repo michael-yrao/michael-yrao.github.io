@@ -14,9 +14,8 @@ import { MINIMAL_SUMMARY_BODY } from '../progress/progress-summary.fixture';
 // A recording HttpClient stub: captures every get() and returns a valid minimal contract,
 // so we can assert the request shape (API-first, Accept header) and the refresh behaviour
 // without real network.
-function makeHttp() {
+function makeHttp(payload: object = MINIMAL_SUMMARY_BODY) {
   const calls: { url: string; opts: any }[] = [];
-  const payload = MINIMAL_SUMMARY_BODY;
   const http = {
     calls,
     get: (url: string, opts: any) => {
@@ -178,6 +177,22 @@ describe('ProgressService', () => {
       expect(call.url).toContain('/contents/dashboard/progress.json?ref=main');
       expect(service.detailsStatus()).toBe('ready');
       expect(service.details()).toEqual([]);
+    });
+
+    const workloadDay = { date: '2026-01-02', planned: 4, done: 3, built: 4, partial: false };
+    const workloadCases: { name: string; body: object; expected: unknown }[] = [
+      { name: 'sets detailsWorkload from a payload with workload', body: { ...MINIMAL_SUMMARY_BODY, workload: [workloadDay] }, expected: [workloadDay] },
+      { name: 'sets detailsWorkload to null from a payload without it', body: MINIMAL_SUMMARY_BODY, expected: null },
+    ];
+    it.each(workloadCases)('$name', ({ body, expected }) => {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        providers: [ProgressService, { provide: HttpClient, useValue: makeHttp(body) }],
+      });
+      const svc = TestBed.inject(ProgressService);
+      svc.loadSummary(null);
+      svc.loadDetails();
+      expect(svc.detailsWorkload()).toEqual(expected);
     });
 
     it('is a no-op with nothing loaded (no source yet)', () => {
