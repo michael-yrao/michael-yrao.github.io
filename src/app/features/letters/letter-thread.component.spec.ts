@@ -29,6 +29,7 @@ function letter(overrides: Partial<Letter>): Letter {
     readAt: null,
     ink: null,
     writtenOn: '2026-12-01',
+    timeZone: null,
     ...overrides,
   };
 }
@@ -206,7 +207,7 @@ describe('LetterThreadComponent', () => {
     page.harness.detectChanges();
     expect(page.element.querySelector('dialog.seal-dialog')).toBeNull();
     const sealed = fetchMock.mock.calls.find(([url]) => String(url).endsWith('drafts/n1/send'));
-    expect(JSON.parse(String(sealed?.[1]?.body))).toEqual({ writtenOn: today });
+    expect(JSON.parse(String(sealed?.[1]?.body))).toEqual({ timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
     expect(navigate).toHaveBeenCalledWith(['/letter', 'alice', dated.replace(/\./g, '-')], { replaceUrl: false });
     expect(component.composer()).toBeNull();
 

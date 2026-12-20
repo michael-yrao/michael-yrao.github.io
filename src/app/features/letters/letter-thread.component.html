@@ -33,7 +33,12 @@
               }
               <header class="sheet__head">
                 <span class="sheet__number">{{ isMine(letter) ? 'To ' + t.with.displayName : 'To you' }}</span>
-                <time class="sheet__date" [attr.datetime]="letter.writtenOn ?? letter.sentAt">{{ headDateOf(letter) }}</time>
+                <time class="sheet__date" [attr.datetime]="letter.sentAt ?? letter.writtenOn">
+                  {{ headDateOf(letter) }}
+                  @if (headTimeOf(letter); as sealedAt) {
+                    <span class="sheet__time">{{ sealedAt }}</span>
+                  }
+                </time>
               </header>
               <!-- A letter sent without a name shows no title, as letters don't; its heading stays for screen readers. -->
               <h1 class="sheet__title" [class.sheet__title--hidden]="!isNamed(letter)">{{ wordsFor(letter) }}</h1>

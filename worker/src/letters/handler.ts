@@ -587,6 +587,7 @@ async function toLetter(call: Signed, row: LetterRow, authors: ReadonlyMap<strin
     // A sent letter keeps the ink it was sealed in; a draft is still in its author's hand.
     ink: inkOf(row.status === 'sent' ? row.ink : (author?.ink ?? null)),
     writtenOn: row.written_on,
+    timeZone: text.timeZone ?? null,
   };
 }
 
@@ -677,23 +678,35 @@ async function quoteRefusal(call: Signed, draft: LetterRow, body: string): Promi
   return null;
 }
 
-const DAY_MS = 86_400_000;
 /** Sends racing for one dated name move on to the next number; this many in a row means try again later. */
 const MAX_DATED_TRIES = 20;
+/** Longer than any IANA name; a longer string isn't handed to Intl at all. */
+const MAX_TIME_ZONE_LENGTH = 64;
 
 /**
- * The day a letter was written, by the writer's calendar: the page's `writtenOn` when it is a real
- * date within a day of the Worker's UTC date (time zones run from UTC-12 to UTC+14, so every
- * writer's today is one of those three days); the UTC date when the page sends none; else null.
+ * The writer's time zone, as the page reports it: an IANA name Intl knows, in its canonical
+ * spelling; UTC when the page sends none; else null. A bare offset ("+05:00") is refused: Intl takes
+ * those up to ±23:59, and a real zone keeps the writer's today within UTC-12..UTC+14 of the Worker's.
  */
-function dayOfWriting(body: unknown, nowIso: string): string | null {
-  const today = nowIso.slice(0, 10);
-  const asked = isRecord(body) ? body['writtenOn'] : undefined;
-  if (asked === undefined) return today;
-  if (typeof asked !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(asked)) return null;
-  const day = Date.parse(`${asked}T00:00:00Z`);
-  if (Number.isNaN(day) || new Date(day).toISOString().slice(0, 10) !== asked) return null;
-  return Math.abs(day - Date.parse(`${today}T00:00:00Z`)) <= DAY_MS ? asked : null;
+function zoneOfWriting(body: unknown): string | null {
+  const asked = isRecord(body) ? body['timeZone'] : undefined;
+  if (asked === undefined) return 'UTC';
+  if (typeof asked !== 'string' || asked === '' || asked.length > MAX_TIME_ZONE_LENGTH) return null;
+  try {
+    const zone = new Intl.DateTimeFormat('en-US', { timeZone: asked }).resolvedOptions().timeZone;
+    return /^[+-]/.test(zone) ? null : zone;
+  } catch {
+    return null;
+  }
+}
+
+/** The date (YYYY-MM-DD) it is at `iso` in `timeZone`, by the Worker's clock, never the page's. */
+function dateIn(iso: string, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(
+    new Date(iso),
+  );
+  const part = (type: string) => parts.find((each) => each.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
 /**
@@ -705,15 +718,21 @@ async function sendDated(
   call: Signed,
   draft: LetterRow,
   body: string,
-  sealedIn: { ink: string; writtenOn: string },
+  sealedIn: { ink: string; writtenOn: string; timeZone: string },
 ): Promise<SendOutcome> {
   const first = (await lettersWrittenOn(call.db, draft.correspondence_id, sealedIn.writtenOn)) + 1;
   for (let nth = first; nth < first + MAX_DATED_TRIES; nth += 1) {
     const name = datedName(sealedIn.writtenOn, nth);
     const nameKey = await nameKeyOf(call.key, draft.correspondence_id, letterSlug(name));
     if (await nameTaken(call.db, draft.correspondence_id, nameKey)) continue;
-    const sealed = await sealLetter(call.key, { title: name, body });
-    const outcome = await sendDraft(call.db, draft.id, call.me.id, { nameKey, ...sealedIn, sealed }, call.nowIso);
+    const sealed = await sealLetter(call.key, { title: name, body, timeZone: sealedIn.timeZone });
+    const outcome = await sendDraft(
+      call.db,
+      draft.id,
+      call.me.id,
+      { nameKey, ink: sealedIn.ink, writtenOn: sealedIn.writtenOn, sealed },
+      call.nowIso,
+    );
     if (outcome !== 'name-taken') return outcome;
   }
   return 'name-taken';
@@ -721,8 +740,9 @@ async function sendDated(
 
 /**
  * Sends a draft. A name is optional: a name it has must be free in the pair (`name-taken` 409) and
- * not in the dated form; without one it is given its dated name. It also needs a body, a believable
- * `writtenOn`, and quotes that are real passages of the letters they name.
+ * not in the dated form; without one it is given its dated name. It also needs a body, a real
+ * `timeZone`, and quotes that are real passages of the letters they name. The day it was written is
+ * the Worker's own time in that zone, and the zone is sealed in with the letter to head it.
  */
 async function handleSend(call: Signed, id: string): Promise<Response> {
   const refusal = await limit(call, call.env.LETTERS_WRITES);
@@ -733,8 +753,9 @@ async function handleSend(call: Signed, id: string): Promise<Response> {
   const nameProblem = letterNameProblem(text.title);
   if (nameProblem !== null) return failure(HTTP_UNPROCESSABLE, nameProblem, call.cors);
   if (text.body.trim() === '') return failure(HTTP_UNPROCESSABLE, 'empty-letter', call.cors);
-  const writtenOn = dayOfWriting(await parseJson(call.request), call.nowIso);
-  if (writtenOn === null) return failure(HTTP_UNPROCESSABLE, 'bad-date', call.cors);
+  const timeZone = zoneOfWriting(await parseJson(call.request));
+  if (timeZone === null) return failure(HTTP_UNPROCESSABLE, 'bad-time-zone', call.cors);
+  const writtenOn = dateIn(call.nowIso, timeZone);
   const name = text.title.trim();
   const nameKey = name === '' ? null : await nameKeyOf(call.key, draft.correspondence_id, letterSlug(name));
   if (nameKey !== null && (await nameTaken(call.db, draft.correspondence_id, nameKey))) {
@@ -751,8 +772,14 @@ async function handleSend(call: Signed, id: string): Promise<Response> {
   ).me;
   const outcome =
     nameKey === null
-      ? await sendDated(call, draft, text.body, { ink, writtenOn })
-      : await sendDraft(call.db, id, call.me.id, { nameKey, ink, writtenOn, sealed: draft.sealed }, call.nowIso);
+      ? await sendDated(call, draft, text.body, { ink, writtenOn, timeZone })
+      : await sendDraft(
+          call.db,
+          id,
+          call.me.id,
+          { nameKey, ink, writtenOn, sealed: await sealLetter(call.key, { title: text.title, body: text.body, timeZone }) },
+          call.nowIso,
+        );
   if (outcome === 'name-taken') return failure(HTTP_CONFLICT, nameKey === null ? 'try-again' : 'name-taken', call.cors);
   if (outcome === 'not-found') return notFound(call.cors);
   scheduleBackup(call);

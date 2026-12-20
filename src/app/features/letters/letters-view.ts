@@ -47,7 +47,7 @@ export const NAME_MESSAGES: Readonly<Record<LetterNameProblem, string>> = {
   'long-name': 'Keep the name shorter: it goes on every quote of this letter.',
   'dated-name': 'Names shaped like 2026.01.02-1 are kept for letters sent without a name. Leave it empty to get one.',
 };
-export const DATE_REFUSAL = "Your device's date is more than a day from today's. Check its clock, then seal it again.";
+export const ZONE_REFUSAL = "Your device's time zone isn't one the letters know. Check its date and time settings, then seal it again.";
 export const TRY_AGAIN = 'Several letters were sealed at once. Seal it again in a moment.';
 
 /** A date as YYYY-MM-DD by this device's calendar: the day a letter is written on, as its writer sees it. */
@@ -76,6 +76,29 @@ function dayWritten(letter: Letter): string {
 /** The date at the top of a letter, `Sunday, December 20, 2026`: the writer's day. */
 export function headDateOf(letter: Letter): string {
   return noonOf(dayWritten(letter)).toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+}
+
+/** This device's IANA time zone: sent when a letter is sealed, so the Worker dates it by the writer's day. */
+export function deviceTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+/** A zone's everyday name at a moment, `Eastern Time`, which names a region where a city would mislead. */
+function zoneName(timeZone: string, at: Date): string {
+  const parts = new Intl.DateTimeFormat(undefined, { timeZone, timeZoneName: 'longGeneric' }).formatToParts(at);
+  return parts.find((part) => part.type === 'timeZoneName')?.value ?? timeZone;
+}
+
+/**
+ * The time under a letter's date: when it was sealed, by the writer's clock (`10:42 PM`), with the
+ * writer's zone named when the reader's is another (`10:42 PM Eastern Time`). Null for a draft.
+ */
+export function headTimeOf(letter: Letter, readerZone: string = deviceTimeZone()): string | null {
+  if (letter.timeZone === null || letter.sentAt === null) return null;
+  const at = new Date(letter.sentAt);
+  const time = at.toLocaleTimeString(undefined, { timeZone: letter.timeZone, hour: 'numeric', minute: '2-digit' });
+  const theirs = zoneName(letter.timeZone, at);
+  return theirs === zoneName(readerZone, at) ? time : `${time} ${theirs}`;
 }
 
 const ORDINALS = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];

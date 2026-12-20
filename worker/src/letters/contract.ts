@@ -114,11 +114,13 @@ export interface Letter {
   ink: LetterInk | null;
   /** The day it was written by the writer's calendar (YYYY-MM-DD), fixed at send; null for a draft. */
   writtenOn: string | null;
+  /** The writer's IANA time zone when they sealed it; null for a draft or a letter sealed before zones were kept. */
+  timeZone: string | null;
 }
 export interface ThreadResponse { with: LetterPerson; me: LetterPerson; letters: Letter[] }
 export interface DraftInput { title: string; body: string }
-/** The writer's own date when they seal it; the Worker takes it within a day of its own. */
-export interface SendRequest { writtenOn: string }
+/** The writer's IANA time zone when they seal it; the Worker dates the letter by its own clock in that zone. */
+export interface SendRequest { timeZone: string }
 export interface LetterResponse { letter: Letter }
 export type InviteKind = 'new-account' | 'add-device' | 'correspond';
 export interface InviteCreateRequest { kind: InviteKind; displayName: string; handle: string }

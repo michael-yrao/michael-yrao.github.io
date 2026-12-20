@@ -116,6 +116,12 @@
     font-style: italic;
   }
 
+  &__time {
+    display: block;
+    text-align: end;
+    font-size: 0.9em;
+  }
+
   &__title {
     margin: 0 0 1.5rem;
     letter-spacing: 0;

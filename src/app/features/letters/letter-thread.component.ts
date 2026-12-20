@@ -24,10 +24,10 @@ import { Letter, LetterNameProblem, LetterResponse, SendRequest, ThreadResponse 
 import { LettersDeskComponent } from './letters-desk.component';
 import { LettersSessionService } from './letters-session.service';
 import {
-  DATE_REFUSAL,
   NAME_MESSAGES,
   NAME_TAKEN,
   TRY_AGAIN,
+  ZONE_REFUSAL,
   STATUS_CONFLICT,
   STATUS_TOO_MANY,
   STATUS_UNPROCESSABLE,
@@ -41,7 +41,9 @@ import {
   insertQuote,
   isUnread,
   inkNamed,
+  deviceTimeZone,
   headDateOf,
+  headTimeOf,
   isNamed,
   letterLabel,
   letterNamed,
@@ -81,7 +83,7 @@ async function sendFailure(response: Response): Promise<string> {
     const body = (await response.json()) as { error?: string; name?: string };
     if (body.error === 'empty-letter') return MESSAGE_EMPTY;
     if (body.error === 'name-taken') return NAME_TAKEN;
-    if (body.error === 'bad-date') return DATE_REFUSAL;
+    if (body.error === 'bad-time-zone') return ZONE_REFUSAL;
     if (body.error === 'try-again') return TRY_AGAIN;
     if (body.error !== undefined && body.error in NAME_MESSAGES) return NAME_MESSAGES[body.error as LetterNameProblem];
     if (body.error === 'bad-quote') {
@@ -213,6 +215,7 @@ export class LetterThreadComponent implements OnInit {
   readonly letterLabel = letterLabel;
   readonly letterPath = letterPath;
   readonly headDateOf = headDateOf;
+  readonly headTimeOf = headTimeOf;
   readonly isNamed = isNamed;
   readonly slipHeadOf = (letter: Letter) => slipHeadOf(letter);
   readonly dateOf = dateOf;
@@ -408,7 +411,7 @@ export class LetterThreadComponent implements OnInit {
       }
       const saved = await this.keep(draft);
       if (saved === null) return;
-      const request: SendRequest = { writtenOn: localDateOf(new Date()) };
+      const request: SendRequest = { timeZone: deviceTimeZone() };
       const response = await this.letters.request(`drafts/${saved.id}/send`, { method: 'POST', body: JSON.stringify(request) });
       if (!response.ok) {
         this.error.set(await sendFailure(response));

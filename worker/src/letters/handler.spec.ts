@@ -138,8 +138,8 @@ async function draft(state: Setup, as: Person, withHandle: string, body: string,
   return ((await response.json()) as LetterResponse).letter.id;
 }
 
-async function send(state: Setup, as: Person, id: string, writtenOn?: string): Promise<Response> {
-  return state.call('POST', `drafts/${id}/send`, { as, ...(writtenOn === undefined ? {} : { body: { writtenOn } }) });
+async function send(state: Setup, as: Person, id: string, timeZone?: unknown): Promise<Response> {
+  return state.call('POST', `drafts/${id}/send`, { as, ...(timeZone === undefined ? {} : { body: { timeZone } }) });
 }
 
 async function thread(state: Setup, as: Person, withHandle: string): Promise<ThreadResponse> {
@@ -425,41 +425,63 @@ describe('letters: dated names', () => {
   it("names a letter sent without one by the writer's date and its number among the pair's letters of that date", async () => {
     const state = setup();
     await signIn(state, ME, ALICE);
-    expect(await sent(await send(state, ME, await draft(state, ME, 'alice', 'One.', ''), '2026-12-21'))).toMatchObject({
+    // Noon UTC on December 20 is already December 21 in Kiritimati (UTC+14).
+    const east = 'Pacific/Kiritimati';
+    expect(await sent(await send(state, ME, await draft(state, ME, 'alice', 'One.', ''), east))).toMatchObject({
       title: '2026.12.21-1',
       writtenOn: '2026-12-21',
     });
-    expect((await sent(await send(state, ME, await draft(state, ME, 'alice', 'Two.', ' '), '2026-12-21'))).title).toBe('2026.12.21-2');
+    expect((await sent(await send(state, ME, await draft(state, ME, 'alice', 'Two.', ' '), east))).title).toBe('2026.12.21-2');
     // Both people's letters count, so the name needs no writer to be unique.
-    expect((await sent(await send(state, ALICE, await draft(state, ALICE, 'michael', 'Three.', ''), '2026-12-21'))).title).toBe('2026.12.21-3');
+    expect((await sent(await send(state, ALICE, await draft(state, ALICE, 'michael', 'Three.', ''), east))).title).toBe('2026.12.21-3');
     // A named letter is called by its name, but it is still one of that day's letters.
-    expect(await sent(await send(state, ME, await draft(state, ME, 'alice', 'Four.', 'Pears'), '2026-12-21'))).toMatchObject({
+    expect(await sent(await send(state, ME, await draft(state, ME, 'alice', 'Four.', 'Pears'), east))).toMatchObject({
       title: 'Pears',
       writtenOn: '2026-12-21',
     });
-    expect((await sent(await send(state, ALICE, await draft(state, ALICE, 'michael', 'Five.', ''), '2026-12-21'))).title).toBe('2026.12.21-5');
-    expect((await sent(await send(state, ALICE, await draft(state, ALICE, 'michael', 'Six.', ''), '2026-12-20'))).title).toBe('2026.12.20-1');
+    expect((await sent(await send(state, ALICE, await draft(state, ALICE, 'michael', 'Five.', ''), east))).title).toBe('2026.12.21-5');
+    expect((await sent(await send(state, ALICE, await draft(state, ALICE, 'michael', 'Six.', ''), 'UTC'))).title).toBe('2026.12.20-1');
   });
 
-  it("takes the writer's own date within a day of the Worker's, and the UTC date when the page sends none", async () => {
+  it("dates a letter by the Worker's clock in the writer's time zone, and keeps the zone sealed with it", async () => {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    // 02:30 UTC on December 21: still the evening of the 20th in New York, the morning of the 21st in Tokyo.
+    state.at = Date.UTC(2026, 11, 21, 2, 30);
+    expect(await sent(await send(state, ME, await draft(state, ME, 'alice', 'From New York.', ''), 'America/New_York'))).toMatchObject({
+      title: '2026.12.20-1',
+      writtenOn: '2026-12-20',
+      timeZone: 'America/New_York',
+    });
+    const tokyo = await sent(await send(state, ALICE, await draft(state, ALICE, 'michael', 'From Tokyo.', 'Morning'), 'Asia/Tokyo'));
+    expect(tokyo).toMatchObject({ writtenOn: '2026-12-21', timeZone: 'Asia/Tokyo' });
+    // The reader sees the writer's zone, whichever side they are on.
+    expect((await thread(state, ME, 'alice')).letters.map((letter) => letter.timeZone)).toEqual(['America/New_York', 'Asia/Tokyo']);
+    // A zone is kept in its canonical spelling, UTC when the page sends none.
+    expect((await sent(await send(state, ME, await draft(state, ME, 'alice', 'Lower case.', ''), 'asia/tokyo'))).timeZone).toBe('Asia/Tokyo');
+    expect(await sent(await send(state, ME, await draft(state, ME, 'alice', 'None.', '')))).toMatchObject({ writtenOn: '2026-12-21', timeZone: 'UTC' });
+    // The zone is sealed with the text, not stored where D1 can read it.
+    expect(JSON.stringify(state.db.rowsOf('letters'))).not.toContain('Tokyo');
+    // A draft has no zone until it is sent.
+    await draft(state, ME, 'alice', 'Still writing.', '');
+    expect((await thread(state, ME, 'alice')).letters.find((letter) => letter.status === 'draft')?.timeZone).toBeNull();
+  });
+
+  it('refuses a time zone that is not a real one', async () => {
     const state = setup();
     await signIn(state, ME);
-    for (const day of ['2026-12-19', '2026-12-21']) {
-      expect((await sent(await send(state, ME, await draft(state, ME, 'alice', day, ''), day))).writtenOn).toBe(day);
-    }
-    expect((await sent(await send(state, ME, await draft(state, ME, 'alice', 'None.', '')))).title).toBe('2026.12.20-1');
-    for (const day of ['2026-12-22', '2026-12-18', '2026-02-30', 'tomorrow', '2026-12-20T00:00']) {
-      const response = await send(state, ME, await draft(state, ME, 'alice', 'Bad.', ''), day);
-      expect(response.status).toBe(422);
-      expect(await response.json()).toMatchObject({ error: 'bad-date' });
+    for (const zone of ['Mars/Olympus_Mons', '', 'x'.repeat(65), 12, null, '+05:00', '-23:59']) {
+      const response = await send(state, ME, await draft(state, ME, 'alice', 'Bad.', ''), zone);
+      expect(response.status, String(zone)).toBe(422);
+      expect(await response.json()).toMatchObject({ error: 'bad-time-zone' });
     }
   });
 
   it('lets a reply quote a letter by its dated name, and only by the right one', async () => {
     const state = setup();
     await signIn(state, ME, ALICE);
-    await sent(await send(state, ME, await draft(state, ME, 'alice', 'The pears are ripe.', ''), '2026-12-20'));
-    await sent(await send(state, ME, await draft(state, ME, 'alice', 'And the figs.', ''), '2026-12-20'));
+    await sent(await send(state, ME, await draft(state, ME, 'alice', 'The pears are ripe.', ''), 'UTC'));
+    await sent(await send(state, ME, await draft(state, ME, 'alice', 'And the figs.', ''), 'UTC'));
     const right = '> [2026.12.20-2] the figs\n\nGood.';
     expect((await send(state, ALICE, await draft(state, ALICE, 'michael', right, ''))).status).toBe(200);
     const refused = await send(state, ALICE, await draft(state, ALICE, 'michael', '> [2026.12.20-1] the figs\n\nNo.', ''));
@@ -472,14 +494,14 @@ describe('letters: dated names', () => {
     await signIn(state, ME, ALICE);
     const one = await draft(state, ME, 'alice', 'A.', '');
     const two = await draft(state, ALICE, 'michael', 'B.', '');
-    const letters = await Promise.all([send(state, ME, one, '2026-12-20'), send(state, ALICE, two, '2026-12-20')].map(async (r) => sent(await r)));
+    const letters = await Promise.all([send(state, ME, one, 'UTC'), send(state, ALICE, two, 'UTC')].map(async (r) => sent(await r)));
     expect(letters.map((letter) => letter.title).sort()).toEqual(['2026.12.20-1', '2026.12.20-2']);
   });
 
   it('keeps the dated name sealed like any name', async () => {
     const state = setup();
     await signIn(state, ME);
-    await sent(await send(state, ME, await draft(state, ME, 'alice', 'Body.', ''), '2026-12-20'));
+    await sent(await send(state, ME, await draft(state, ME, 'alice', 'Body.', ''), 'UTC'));
     expect(JSON.stringify(state.db.rowsOf('letters'))).not.toContain('2026.12.20-1');
   });
 });

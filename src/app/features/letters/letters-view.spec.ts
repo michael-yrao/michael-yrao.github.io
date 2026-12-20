@@ -5,6 +5,7 @@ import {
   NAME_TAKEN,
   dayWords,
   headDateOf,
+  headTimeOf,
   isNamed,
   letterWords,
   localDateOf,
@@ -44,6 +45,7 @@ function letter(overrides: Partial<Letter>): Letter {
     readAt: null,
     ink: null,
     writtenOn: '2026-12-01',
+    timeZone: null,
     ...overrides,
   };
 }
@@ -101,6 +103,20 @@ describe('letters view helpers', () => {
     expect(slipHeadOf(second, now)).toBe(`${day} · second letter`);
     expect(slipHeadOf(letter({ title: 'Pears', writtenOn: '2026-01-02' }), now)).toBe(day);
     expect(headDateOf(second)).toMatch(/^Friday, /);
+  });
+
+  it("heads a letter with its writer's day and time, naming the writer's zone only for a reader in another", () => {
+    // 03:42 UTC on December 21 is 10:42 PM on December 20 in New York.
+    const fromNewYork = letter({ sentAt: '2026-12-21T03:42:00Z', writtenOn: '2026-12-20', timeZone: 'America/New_York' });
+    const spaced = (text: string | null) => text?.replace(/\s/g, ' ') ?? null;
+    expect(headDateOf(fromNewYork)).toMatch(/^Sunday, December 20, 2026/);
+    expect(spaced(headTimeOf(fromNewYork, 'America/New_York'))).toBe('10:42 PM');
+    // Detroit keeps Eastern Time too: the same clock needs no zone named.
+    expect(spaced(headTimeOf(fromNewYork, 'America/Detroit'))).toBe('10:42 PM');
+    expect(spaced(headTimeOf(fromNewYork, 'Asia/Tokyo'))).toBe('10:42 PM Eastern Time');
+    // A draft, or a letter with no zone kept, shows no time.
+    expect(headTimeOf(letter({ timeZone: null }), 'Asia/Tokyo')).toBeNull();
+    expect(headTimeOf(letter({ status: 'draft', sentAt: null, timeZone: 'Asia/Tokyo' }), 'Asia/Tokyo')).toBeNull();
   });
 
   it("works out the dated name a letter sealed now would get, by the Worker's rule", () => {
