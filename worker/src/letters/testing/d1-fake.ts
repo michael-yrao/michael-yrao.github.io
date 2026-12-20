@@ -1,7 +1,9 @@
 // A D1Database over an in-memory node:sqlite database with the real migrations applied, so the
 // letters specs run the very SQL the Worker sends to D1. Test-only: never imported by a handler.
 import { DatabaseSync } from 'node:sqlite';
-import migration from '../../../migrations/0001_letters.sql?raw';
+
+/** Every migration, in file-name order (0001, 0002, ...), as `wrangler d1 migrations apply` runs them. */
+const MIGRATIONS = import.meta.glob<string>('../../../migrations/*.sql', { query: '?raw', import: 'default', eager: true });
 
 type SqlValue = string | number | null;
 
@@ -54,7 +56,7 @@ export class FakeD1 {
 
   constructor() {
     this.sqlite.exec('PRAGMA foreign_keys = ON');
-    this.sqlite.exec(migration);
+    for (const name of Object.keys(MIGRATIONS).sort()) this.sqlite.exec(MIGRATIONS[name] ?? '');
   }
 
   prepare(sql: string): FakeStatement {

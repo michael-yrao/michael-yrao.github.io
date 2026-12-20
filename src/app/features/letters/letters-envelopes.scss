@@ -1,0 +1,172 @@
+@use 'letters' as letters;
+
+// The envelopes a person can keep each correspondent's letters in. Each one only re-sets the paper
+// tokens (and, on a dark envelope, the address ink), so the envelope's own rules draw it unchanged.
+// Kept apart from letters-home.component.scss to stay inside the per-stylesheet budget.
+
+[data-envelope='kraft'] {
+  --paper: #d9bb8f;
+  --paper-shade: #c8a675;
+  --ink-muted: #5a4429;
+}
+
+[data-envelope='airmail'] {
+  --paper: #f8f6f1;
+  --paper-shade: #ece7dd;
+}
+
+[data-envelope='blush'] {
+  --paper: #f5ddd6;
+  --paper-shade: #e9c6bd;
+  --ink-muted: #7a5850;
+}
+
+[data-envelope='sage'] {
+  --paper: #dfe6d2;
+  --paper-shade: #cad6ba;
+  --ink-muted: #56634a;
+}
+
+[data-envelope='slate'] {
+  --paper: #d3d9de;
+  --paper-shade: #bdc6ce;
+  --ink-muted: #4f5a64;
+}
+
+// Addressed in pale ink, as you would a dark envelope.
+[data-envelope='night'] {
+  --paper: #263249;
+  --paper-shade: #1c2539;
+  --ink-muted: #b6bfd0;
+  --address: #f1e6cd;
+}
+
+[data-envelope='linen'] {
+  --paper: #f3eee2;
+  --paper-shade: #e6dece;
+  --grain:
+    repeating-linear-gradient(0deg, rgba(90, 70, 40, 0.05) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(90, 70, 40, 0.045) 0 1px, transparent 1px 3px);
+}
+
+$airmail: repeating-linear-gradient(135deg, #b5372c 0 10px, #f8f6f1 10px 15px, #26477c 15px 25px, #f8f6f1 25px 30px);
+
+.envelope[data-envelope='airmail'] {
+  border: 7px solid transparent;
+  border-image: $airmail 7;
+}
+
+// ---- choosing ----
+
+.envelopes__item {
+  display: flex;
+  flex-direction: column;
+}
+
+.envelope-choice {
+  @include letters.small-caps;
+  align-self: flex-end;
+  margin-top: 0.6rem;
+  padding: 0.1rem 0;
+  background: none;
+  border: 0;
+  color: var(--desk-muted);
+  cursor: pointer;
+  transition: opacity 160ms ease, color 160ms ease;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--desk-text);
+  }
+
+  // Out of the way until the envelope is pointed at; always there where nothing can hover.
+  @media (hover: hover) {
+    .envelopes__item:not(:hover, :focus-within) &[aria-expanded='false'] {
+      opacity: 0;
+    }
+  }
+}
+
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.45rem;
+  margin-top: 0.5rem;
+}
+
+.swatch {
+  position: relative;
+  width: 2.2rem;
+  height: 1.4rem;
+  padding: 0;
+  background: var(--grain), var(--paper);
+  border: 0;
+  border-radius: 2px;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  transition: transform 160ms ease;
+
+  // The flap, as a fold line.
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 45% 0;
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+    background: var(--paper-shade);
+  }
+
+  &[data-envelope='airmail'] {
+    border: 3px solid transparent;
+    border-image: $airmail 3;
+  }
+
+  &:hover {
+    transform: translateY(-2px);
+  }
+
+  &[aria-checked='true'] {
+    outline: 2px solid var(--desk-text);
+    outline-offset: 3px;
+  }
+
+  &:focus-visible {
+    outline: 2px dashed var(--desk-text);
+    outline-offset: 3px;
+  }
+}
+
+// ---- the pen ----
+
+.pen {
+  margin: 0 0 1.5rem;
+  max-width: 36rem;
+
+  &__line {
+    margin: 0;
+    color: var(--desk-muted);
+    font-style: italic;
+
+    .aside {
+      margin-left: 0.4rem;
+    }
+  }
+
+  &__ink {
+    font-family: var(--hand);
+    font-size: 1.35rem;
+    font-style: normal;
+  }
+
+  &__card {
+    @include letters.paper;
+    padding: 1.5rem 1.75rem;
+  }
+
+  &__note {
+    margin: 0.5rem 0 0.75rem;
+    color: var(--ink-muted);
+    font-size: 0.92rem;
+    font-style: italic;
+  }
+}

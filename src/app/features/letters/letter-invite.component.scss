@@ -57,6 +57,12 @@
     font-style: italic;
   }
 
+  &__ink {
+    margin: 1.5rem 0 1.25rem;
+    padding: 1.1rem 0;
+    border-block: 1px solid var(--desk-line);
+  }
+
   &__actions {
     display: flex;
     flex-direction: column;

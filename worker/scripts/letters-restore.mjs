@@ -16,7 +16,7 @@ const LETTERS_KEY_ENV = 'LETTERS_KEY';
 const KEY_BYTES = 32;
 const SNAPSHOT_VERSION = 1;
 // Parents before children, so foreign keys hold while the inserts run.
-const TABLE_ORDER = ['accounts', 'passkeys', 'correspondences', 'letters'];
+const TABLE_ORDER = ['accounts', 'passkeys', 'correspondences', 'envelopes', 'letters'];
 const USAGE = `usage: ${BACKUP_KEY_ENV}=<base64 key> node letters-restore.mjs <letters.enc> (--list | --out <file> | --sql <file>)`;
 
 function fail(message) {

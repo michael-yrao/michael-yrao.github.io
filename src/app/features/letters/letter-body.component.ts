@@ -3,9 +3,13 @@ import { NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
 
 import { MarkupBlock, blocksOf } from '../../shared/markup/blocks';
+import { letterSlug } from './letters-contract';
 
-/** Who wrote a letter that may be quoted, and in which ink: a quote keeps its writer's hand. */
-export interface QuoteSource { name: string; color: string }
+/**
+ * A letter that may be quoted: who wrote it, in which ink (a quote keeps its writer's hand), the name
+ * it was sent under and the last segment of its link.
+ */
+export interface QuoteSource { writer: string; color: string; title: string; path: string }
 
 /** A letter body rendered from its markup: text nodes only, quotes captioned with a link to the letter they cite. */
 @Component({
@@ -38,16 +42,19 @@ export interface QuoteSource { name: string; color: string }
           </ul>
         }
         @case ('quote') {
-          <figure class="body__quote" [style.--quote-ink]="block.source === null ? null : sources().get(block.source)?.color">
+          @let cited = sourceOf(block.source);
+          <figure class="body__quote" [style.--quote-ink]="cited?.color ?? null">
             <blockquote>
               @for (line of block.lines; track $index) {
                 <p><ng-container *ngTemplateOutlet="spansTpl; context: { $implicit: line }" /></p>
               }
             </blockquote>
-            @if (block.source !== null) {
+            @if (cited !== null) {
               <figcaption>
-                <a [routerLink]="['/letter', person(), block.source]">{{ captionOf(block.source) }}</a>
+                <a [routerLink]="['/letter', person(), cited.path]">{{ cited.writer }} wrote, in <cite>{{ cited.title }}</cite></a>
               </figcaption>
+            } @else if (block.source !== null) {
+              <figcaption>from <cite>{{ block.source }}</cite></figcaption>
             }
           </figure>
         }
@@ -62,14 +69,14 @@ export class LetterBodyComponent {
   readonly body = input.required<string>();
   /** The other person's handle: quote captions link into this pair's letters. */
   readonly person = input.required<string>();
-  /** The pair's sent letters by number, for the caption and ink of each quote. */
-  readonly sources = input<ReadonlyMap<number, QuoteSource>>(new Map());
+  /** The pair's sent letters by `letterSlug` of their name, for the caption, ink and link of each quote. */
+  readonly sources = input<ReadonlyMap<string, QuoteSource>>(new Map());
 
   readonly blocks = computed(() => blocksOf(this.body(), { quotes: true }));
 
-  captionOf(number: number): string {
-    const source = this.sources().get(number);
-    return source === undefined ? `from letter ${number}` : `${source.name} wrote, in letter ${number}`;
+  /** The letter a quote cites, matched by name as a reference: `[the lake!]` finds "The lake". */
+  sourceOf(name: string | null): QuoteSource | null {
+    return name === null ? null : (this.sources().get(letterSlug(name)) ?? null);
   }
 
   paragraphSpans(block: MarkupBlock) {

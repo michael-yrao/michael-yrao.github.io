@@ -5,8 +5,8 @@ const bold = (text: string): MarkupSpan => ({ text, isBold: true, isItalic: fals
 
 describe('blocksOf with quotes', () => {
   it('reads a cited quote, its lines and their emphasis', () => {
-    expect(blocksOf('> [3] We ate them **all**\n> by Sunday.', { quotes: true })).toEqual([
-      { kind: 'quote', source: 3, lines: [[plain('We ate them '), bold('all')], [plain('by Sunday.')]] },
+    expect(blocksOf('> [Pears, in June] We ate them **all**\n> by Sunday.', { quotes: true })).toEqual([
+      { kind: 'quote', source: 'Pears, in June', lines: [[plain('We ate them '), bold('all')], [plain('by Sunday.')]] },
     ]);
   });
 
@@ -25,12 +25,12 @@ describe('blocksOf with quotes', () => {
 
 describe('quoteMarkup', () => {
   it('cites the letter on the first line and drops blank lines so the quote stays one paragraph', () => {
-    expect(quoteMarkup(2, ' first\n\n second \n')).toBe('> [2] first\n> second');
+    expect(quoteMarkup(' The lake ', ' first\n\n second \n')).toBe('> [The lake] first\n> second');
   });
 
   it('round-trips through blocksOf', () => {
-    expect(blocksOf(quoteMarkup(4, 'one\ntwo'), { quotes: true })).toEqual([
-      { kind: 'quote', source: 4, lines: [[plain('one')], [plain('two')]] },
+    expect(blocksOf(quoteMarkup('Spring', 'one\ntwo'), { quotes: true })).toEqual([
+      { kind: 'quote', source: 'Spring', lines: [[plain('one')], [plain('two')]] },
     ]);
   });
 });

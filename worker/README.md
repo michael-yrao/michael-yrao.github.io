@@ -178,20 +178,36 @@ drops third-party cookies.
 | `POST /letters/invites` | a session | An invite link token, shown once (only its hash is stored), single use, 7 days. `new-account` and `correspond` need the owner while `LETTERS_OPEN_INVITES` is `"false"`; `add-device` works for your own account, or for anyone's when you are the owner (account recovery). |
 | `GET /letters/invite/<token>`, `POST …/register-options`, `POST …/redeem` | the link | Preview, then save a passkey (new account or new device) or, signed in, accept a `correspond` invite. |
 | `GET /letters/me`, `POST /letters/session/signout[?all=1]` | a session | Who you are; sign out here or everywhere. |
-| `GET /letters/correspondences` | a session | Your pairs, with letter and unread counts. |
+| `PUT /letters/me` `{ink}` | a session | The ink you write in from now on (one of the contract's `LETTER_INKS`, or `null` for the one picked for you). Letters already sent keep theirs. |
+| `GET /letters/correspondences` | a session | Your pairs, with letter and unread counts and the envelope you chose for each. |
+| `PUT /letters/with/<handle>/envelope` `{envelope}` | a member of the pair | The envelope (`LETTER_ENVELOPES`, or `null`) you keep this person's letters in. Only you see it. |
 | `GET /letters/with/<handle>` | a member of the pair | The pair's sent letters plus your own drafts. |
 | `POST /letters/with/<handle>/drafts`, `PUT` or `DELETE /letters/drafts/<id>` | the draft's author | Write, edit or discard a draft. |
-| `POST /letters/drafts/<id>/send` | the draft's author | Checks the quotes, takes the pair's next number and sends. A sent letter never changes. |
+| `POST /letters/drafts/<id>/send` | the draft's author | Checks the name and the quotes, then sends, stamping the ink the sender writes in. A sent letter never changes. |
 | `POST /letters/letters/<id>/read` | the recipient | Marks the letter read. |
 
 A letter or pair you are not part of answers **404, never 403**, so a stranger cannot learn that it
 exists. Auth routes allow 10 tries a minute per IP (`LETTERS_AUTH`), writes 30 (`LETTERS_WRITES`); a
 missing binding fails closed with 503.
 
-**Quotes.** A paragraph whose every line starts with `>` is a quote, and `> [n]` cites letter n of
-the pair. On send, each cited quote must be a passage of letter n, compared as rendered (markers,
-emphasis and line breaks aside), or the send is refused with `422 bad-quote`. Because sent letters
-never change, a quote stays true.
+**Names.** Every sent letter has a name (its title), and a letter is found by it: its link is
+`/letter/<handle>/<slug>` and quotes cite it. `letterSlug` in the contract makes the reference (case,
+punctuation and accent encoding don't count), so a pair can't send two letters whose names differ only
+in those. Sending refuses `422 needs-name`, `bad-name` (square brackets, a line break, or no letter or
+digit) or `long-name` (over 120 characters), and `409 name-taken`. Names are sealed with the body, so
+uniqueness is held by `name_key`, an HMAC of the pair id and the slug under a key derived (HKDF) from
+`LETTERS_KEY`, with a UNIQUE index: it shows that two letters of one pair share a name, never the name.
+Rotating `LETTERS_KEY` means recomputing it. The `number` column stays, for order only.
+
+**Quotes.** A paragraph whose every line starts with `>` is a quote, and `> [name]` cites the pair's
+letter of that name. On send, each cited quote must be a passage of that letter, compared as rendered
+(markers, emphasis and line breaks aside), or the send is refused with `422 bad-quote` naming it.
+Because sent letters, names included, never change, a quote stays true.
+
+**Inks and envelopes.** `pairInks` in the contract gives a pair its two inks, the same on both sides:
+a chosen ink wins, and someone who hasn't chosen gets one from their handle, moved along when it would
+match the other person's. Each letter is stamped at send with its writer's ink in the pair, so a later
+change of pen recolours nothing already sent. An envelope is one row of `envelopes` per person per pair.
 
 **At rest.** Each letter's title and body are sealed together with AES-256-GCM under `LETTERS_KEY`;
 D1 holds only ciphertext. The Worker can decrypt, so the operator could too: this protects against a
@@ -207,7 +223,7 @@ Setup, once:
 migration file ships with the code that needs it.
 
 **Backup.** After each send, and from the daily cron, `backupLetters` snapshots the accounts,
-passkeys, pairs and letters (sessions, invites and challenges are left out), with letters still
+passkeys, pairs, envelopes and letters (sessions, invites and challenges are left out), with letters still
 sealed, encrypts the snapshot under `LETTERS_BACKUP_KEY` and commits `letters.enc` to
 `LETTERS_BACKUP_REPO` when it changed (the last hash is `letters:backup` in KV). Reading a letter from
 a backup needs both keys.

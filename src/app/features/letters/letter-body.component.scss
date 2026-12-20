@@ -55,11 +55,19 @@
     font-family: var(--hand, cursive);
     font-size: 1.2rem;
     line-height: 1.2;
+    color: var(--ink-muted, inherit);
+
+    // The letter's name, as it was sent: the one part of the caption in the writer's own words.
+    cite {
+      font-style: normal;
+      text-decoration: underline;
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.18em;
+    }
 
     a {
       color: color-mix(in srgb, var(--quote-ink) 85%, transparent);
       text-decoration: none;
-      border-bottom: 1px dotted currentColor;
 
       &::after {
         content: ' \2197';
@@ -67,8 +75,8 @@
         font-size: 0.8em;
       }
 
-      &:hover {
-        border-bottom-style: solid;
+      &:hover cite {
+        text-decoration-thickness: 2px;
       }
     }
   }

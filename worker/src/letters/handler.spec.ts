@@ -10,6 +10,7 @@ import type {
   PasskeyOptionsResponse,
   ThreadResponse,
 } from './contract';
+import { pairInks } from './contract';
 import { handle, type LettersEnv } from './handler';
 import type { Passkeys } from './passkey';
 import { FakeD1 } from './testing/d1-fake';
@@ -128,7 +129,10 @@ async function signIn(state: Setup, ...people: Person[]): Promise<void> {
   }
 }
 
-async function draft(state: Setup, as: Person, withHandle: string, body: string, title = ''): Promise<string> {
+let drafted = 0;
+
+/** A new draft; with no title given it gets a name no other letter in the spec has. */
+async function draft(state: Setup, as: Person, withHandle: string, body: string, title = `Letter ${++drafted}`): Promise<string> {
   const response = await state.call('POST', `with/${withHandle}/drafts`, { as, body: { title, body } });
   expect(response.status).toBe(200);
   return ((await response.json()) as LetterResponse).letter.id;
@@ -183,7 +187,7 @@ describe('letters: GitHub sessions', () => {
     const state = setup();
     const response = await state.call('POST', 'session/github', { github: OWNER });
     const body = (await response.json()) as LettersSessionResponse;
-    expect(body.me).toEqual({ handle: 'michael', displayName: 'Michael' });
+    expect(body.me).toEqual({ handle: 'michael', displayName: 'Michael', ink: null });
     expect(body.canInvite).toBe(true);
     expect((await state.call('GET', 'me', { as: body.token })).status).toBe(200);
     // Only the token's hash is stored.
@@ -229,6 +233,7 @@ describe('letters: privacy between pairs', () => {
     expect((await state.call('POST', `letters/${id}/read`, { as: BOB })).status).toBe(404);
     expect((await state.call('PUT', `drafts/${id}`, { as: BOB, body: { title: '', body: 'x' } })).status).toBe(404);
     expect((await state.call('POST', `drafts/${id}/send`, { as: BOB })).status).toBe(404);
+    expect((await state.call('PUT', 'with/alice/envelope', { as: BOB, body: { envelope: 'kraft' } })).status).toBe(404);
   });
 
   it('keeps a draft visible to its author only', async () => {
@@ -270,11 +275,13 @@ describe('letters: drafts and sending', () => {
     await signIn(state, ME, ALICE);
     const mine = await draft(state, ME, 'alice', 'One.');
     const theirs = await draft(state, ALICE, 'michael', 'Two.');
-    const empty = await draft(state, ME, 'alice', '   ');
+    const empty = await draft(state, ME, 'alice', '   ', 'Nothing');
     expect((await send(state, ALICE, theirs)).status).toBe(200);
     const sent = (await (await send(state, ME, mine)).json()) as LetterResponse;
     expect(sent.letter).toMatchObject({ number: 2, status: 'sent', author: 'michael' });
-    expect((await send(state, ME, empty)).status).toBe(422);
+    const refused = await send(state, ME, empty);
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({ error: 'empty-letter' });
     const seen = (await thread(state, ALICE, 'michael')).letters;
     expect(seen.map((letter) => [letter.number, letter.author])).toEqual([
       [1, 'alice'],
@@ -313,21 +320,24 @@ describe('letters: quotes', () => {
   async function withFirstLetter(): Promise<Setup> {
     const state = setup();
     await signIn(state, ME, ALICE);
-    const id = await draft(state, ALICE, 'michael', 'The pears came early this year.\n\nWe ate them **all** by Sunday.');
+    const id = await draft(state, ALICE, 'michael', 'The pears came early this year.\n\nWe ate them **all** by Sunday.', 'Pears');
     await send(state, ALICE, id);
     return state;
   }
 
   it('accepts a quote that is a real passage of the cited letter, emphasis and line breaks aside', async () => {
     const state = await withFirstLetter();
-    const id = await draft(state, ME, 'alice', '> [1] We ate them all\n> by Sunday.\n\nOf course you did.');
+    const id = await draft(state, ME, 'alice', '> [Pears] We ate them all\n> by Sunday.\n\nOf course you did.');
     expect((await send(state, ME, id)).status).toBe(200);
+    // The name is matched as a reference, not as typed: case and punctuation don't count.
+    const again = await draft(state, ME, 'alice', '> [pears!] The pears came early');
+    expect((await send(state, ME, again)).status).toBe(200);
   });
 
   it('refuses an altered quote, a quote of a letter that does not exist, and a quote of a draft', async () => {
     const state = await withFirstLetter();
-    for (const body of ['> [1] The plums came early.', '> [7] The pears came early', '> [2] Drafted words']) {
-      if (body.startsWith('> [2]')) await draft(state, ALICE, 'michael', 'Drafted words here.');
+    for (const body of ['> [Pears] The plums came early.', '> [Plums] The pears came early', '> [Unsent] Drafted words']) {
+      if (body.startsWith('> [Unsent]')) await draft(state, ALICE, 'michael', 'Drafted words here.', 'Unsent');
       const id = await draft(state, ME, 'alice', body);
       const response = await send(state, ME, id);
       expect(response.status).toBe(422);
@@ -335,15 +345,15 @@ describe('letters: quotes', () => {
     }
   });
 
-  it("refuses a quote of another pair's letter with the same number", async () => {
+  it("refuses a quote of another pair's letter with the same name", async () => {
     const state = setup();
     await signIn(state, ME, BOB);
     state.db.sqlite
       .prepare('INSERT INTO correspondences (id, account_a, account_b, created_at) VALUES (?, ?, ?, ?)')
       .run('pair-me-bob', BOB.id, ME.id, new Date(NOW).toISOString());
-    const bobs = await draft(state, BOB, 'michael', 'Only Bob wrote this.');
-    await send(state, BOB, bobs);
-    const id = await draft(state, ME, 'alice', '> [1] Only Bob wrote this.');
+    const bobs = await draft(state, BOB, 'michael', 'Only Bob wrote this.', 'Pears');
+    expect((await send(state, BOB, bobs)).status).toBe(200);
+    const id = await draft(state, ME, 'alice', '> [Pears] Only Bob wrote this.');
     expect((await send(state, ME, id)).status).toBe(422);
   });
 
@@ -351,6 +361,97 @@ describe('letters: quotes', () => {
     const state = await withFirstLetter();
     const id = await draft(state, ME, 'alice', '> Some poem nobody here wrote.\n\nThought of you.');
     expect((await send(state, ME, id)).status).toBe(200);
+  });
+});
+
+describe('letters: names', () => {
+  it('refuses to send a letter with no name, or one a link or a quote could not carry', async () => {
+    const state = setup();
+    await signIn(state, ME);
+    for (const [title, error] of [
+      ['   ', 'needs-name'],
+      ['See [this]', 'bad-name'],
+      ['…', 'bad-name'],
+      ['x'.repeat(121), 'long-name'],
+    ] as const) {
+      const response = await send(state, ME, await draft(state, ME, 'alice', 'Words.', title));
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ error });
+    }
+  });
+
+  it('refuses a second letter of the same name in a pair, case and punctuation aside, but not in another pair', async () => {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    state.db.sqlite
+      .prepare('INSERT INTO correspondences (id, account_a, account_b, created_at) VALUES (?, ?, ?, ?)')
+      .run('pair-me-bob', BOB.id, ME.id, new Date(NOW).toISOString());
+    expect((await send(state, ALICE, await draft(state, ALICE, 'michael', 'One.', 'The lake'))).status).toBe(200);
+    const clash = await send(state, ME, await draft(state, ME, 'alice', 'Two.', 'the LAKE!'));
+    expect(clash.status).toBe(409);
+    expect(await clash.json()).toMatchObject({ error: 'name-taken' });
+    expect((await send(state, ME, await draft(state, ME, 'bob', 'Three.', 'The lake'))).status).toBe(200);
+    // Drafts may share a name; only sending claims it.
+    await draft(state, ME, 'alice', 'Four.', 'Same');
+    expect((await send(state, ME, await draft(state, ME, 'alice', 'Five.', 'Same'))).status).toBe(200);
+  });
+
+  it('never lets two letters of one name sent at once both through', async () => {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    const one = await draft(state, ME, 'alice', 'A.', 'Twice');
+    const two = await draft(state, ALICE, 'michael', 'B.', 'twice');
+    const statuses = (await Promise.all([send(state, ME, one), send(state, ALICE, two)])).map((response) => response.status);
+    expect(statuses.sort()).toEqual([200, 409]);
+  });
+
+  it('keeps the name out of D1: only a keyed hash of it is stored', async () => {
+    const state = setup();
+    await signIn(state, ME);
+    await send(state, ME, await draft(state, ME, 'alice', 'Body.', SECRET_PHRASE));
+    const stored = JSON.stringify(state.db.rowsOf('letters'));
+    expect(stored).not.toContain(SECRET_PHRASE);
+    expect(state.db.rowsOf('letters')[0]?.['name_key']).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe('letters: inks and envelopes', () => {
+  it('lets a person choose their ink, seals each letter in the ink it was written in', async () => {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    // Before any choice, a letter is sealed in the ink picked for its writer in this pair, by the
+    // same rule the site colours with, so choosing an ink later doesn't recolour it.
+    await send(state, ME, await draft(state, ME, 'alice', 'Picked for me.'));
+    const picked = pairInks({ handle: 'michael', ink: null }, { handle: 'alice', ink: null }).me;
+    expect((await thread(state, ALICE, 'michael')).letters[0]?.ink).toBe(picked);
+    const set = await state.call('PUT', 'me', { as: ME, body: { ink: 'teal' } });
+    expect(((await set.json()) as { me: { ink: string } }).me.ink).toBe('teal');
+    const first = await draft(state, ME, 'alice', 'In teal.');
+    expect((await thread(state, ME, 'alice')).letters.find((letter) => letter.status === 'draft')?.ink).toBe('teal');
+    await send(state, ME, first);
+    await state.call('PUT', 'me', { as: ME, body: { ink: 'oxblood' } });
+    await send(state, ME, await draft(state, ME, 'alice', 'In oxblood.'));
+    const seen = await thread(state, ALICE, 'michael');
+    expect(seen.letters.map((letter) => letter.ink)).toEqual([picked, 'teal', 'oxblood']);
+    expect(seen.with.ink).toBe('oxblood');
+    expect((await state.call('PUT', 'me', { as: ME, body: { ink: 'glitter' } })).status).toBe(400);
+    await state.call('PUT', 'me', { as: ME, body: { ink: null } });
+    expect((await thread(state, ALICE, 'michael')).with.ink).toBeNull();
+  });
+
+  it("keeps each person's envelope for a pair to themselves", async () => {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    const list = async (as: Person) =>
+      ((await (await state.call('GET', 'correspondences', { as })).json()) as CorrespondencesResponse).correspondences[0];
+    expect((await list(ME))?.envelope).toBeNull();
+    expect((await state.call('PUT', 'with/alice/envelope', { as: ME, body: { envelope: 'airmail' } })).status).toBe(204);
+    expect((await state.call('PUT', 'with/alice/envelope', { as: ME, body: { envelope: 'kraft' } })).status).toBe(204);
+    expect((await list(ME))?.envelope).toBe('kraft');
+    expect((await list(ALICE))?.envelope).toBeNull();
+    expect((await state.call('PUT', 'with/alice/envelope', { as: ME, body: { envelope: 'velvet' } })).status).toBe(400);
+    await state.call('PUT', 'with/alice/envelope', { as: ME, body: { envelope: null } });
+    expect((await list(ME))?.envelope).toBeNull();
   });
 });
 
@@ -386,9 +487,9 @@ describe('letters: invites and passkeys', () => {
     expect(preview).toMatchObject({ kind: 'new-account', from: { handle: 'michael' }, handle: 'carol' });
 
     const redeemed = (await (await register(state, token, 'cred-carol')).json()) as InviteRedeemResponse;
-    expect(redeemed.with).toEqual({ handle: 'michael', displayName: 'Michael' });
+    expect(redeemed.with).toEqual({ handle: 'michael', displayName: 'Michael', ink: null });
     const session = redeemed.session as LettersSessionResponse;
-    expect(session.me).toEqual({ handle: 'carol', displayName: 'Carol' });
+    expect(session.me).toEqual({ handle: 'carol', displayName: 'Carol', ink: null });
     expect(session.canInvite).toBe(false);
     const list = (await (await state.call('GET', 'correspondences', { as: session.token })).json()) as CorrespondencesResponse;
     expect(list.correspondences.map((entry) => entry.with.handle)).toEqual(['michael']);
@@ -424,7 +525,7 @@ describe('letters: invites and passkeys', () => {
     expect((await state.call('POST', `invite/${token}/redeem`)).status).toBe(401);
     expect((await state.call('POST', `invite/${token}/redeem`, { as: ME })).status).toBe(409);
     const redeemed = (await (await state.call('POST', `invite/${token}/redeem`, { as: BOB })).json()) as InviteRedeemResponse;
-    expect(redeemed).toEqual({ session: null, with: { handle: 'michael', displayName: 'Michael' } });
+    expect(redeemed).toEqual({ session: null, with: { handle: 'michael', displayName: 'Michael', ink: null } });
     expect((await state.call('GET', 'with/michael', { as: BOB })).status).toBe(200);
   });
 

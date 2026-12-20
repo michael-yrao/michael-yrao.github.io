@@ -11,13 +11,13 @@ const BOLD_GROUP = 1;
 const ITALIC_GROUP = 2;
 const QUOTE_LINE = /^>/;
 const QUOTE_MARKERS = /^(?:>\s?)+/;
-const SOURCE_MARKER = /^\[(\d{1,6})\]\s*/;
+const SOURCE_MARKER = /^\[([^[\]\n]+)\]\s*/;
 
 /** A run of text with one style; always rendered as a text node. */
 export interface MarkupSpan { text: string; isBold: boolean; isItalic: boolean }
 
-/** A quote's lines; `source` is the letter number it cites, null when it cites none. */
-export interface QuoteBlock { kind: 'quote'; source: number | null; lines: MarkupSpan[][] }
+/** A quote's lines; `source` is the name of the letter it cites, as written, null when it cites none. */
+export interface QuoteBlock { kind: 'quote'; source: string | null; lines: MarkupSpan[][] }
 
 export type MarkupBlock =
   | { kind: 'heading' | 'paragraph'; spans: MarkupSpan[] }
@@ -49,7 +49,7 @@ function quoteOf(lines: readonly string[]): QuoteBlock {
   if (source !== null) bare[0] = (bare[0] ?? '').slice(source[0].length);
   return {
     kind: 'quote',
-    source: source === null ? null : Number(source[1]),
+    source: source === null ? null : (source[1] ?? '').trim(),
     lines: bare.filter((line) => line.trim() !== '').map((line) => spansOf(line.trim())),
   };
 }
@@ -68,8 +68,8 @@ function blockOf(paragraph: string, options: MarkupOptions): MarkupBlock {
 
 /**
  * Splits a body on blank lines. A `## ` paragraph is a heading, a paragraph whose every line starts
- * with `- ` is a list, with `quotes` one whose every line starts with `>` is a quote (`> [n]` cites
- * letter n), anything else is a paragraph; `**bold**` and `*italic*` become styled spans.
+ * with `- ` is a list, with `quotes` one whose every line starts with `>` is a quote (`> [name]`
+ * cites the letter of that name), anything else is a paragraph; `**bold**` and `*italic*` become styled spans.
  */
 export function blocksOf(body: string, options: MarkupOptions = {}): MarkupBlock[] {
   return body
@@ -81,14 +81,14 @@ export function blocksOf(body: string, options: MarkupOptions = {}): MarkupBlock
 }
 
 /**
- * The quote markup for `text` picked out of letter `number`: each line prefixed with `> `, the first
- * with the citation, and blank lines dropped so the quote stays one paragraph.
+ * The quote markup for `text` picked out of the letter named `name`: each line prefixed with `> `, the
+ * first with the citation, and blank lines dropped so the quote stays one paragraph.
  */
-export function quoteMarkup(number: number, text: string): string {
+export function quoteMarkup(name: string, text: string): string {
   const lines = text
     .replace(/\r\n/g, LINE_BREAK)
     .split(LINE_BREAK)
     .map((line) => line.trim())
     .filter((line) => line !== '');
-  return lines.map((line, index) => (index === 0 ? `> [${number}] ${line}` : `> ${line}`)).join(LINE_BREAK);
+  return lines.map((line, index) => (index === 0 ? `> [${name.trim()}] ${line}` : `> ${line}`)).join(LINE_BREAK);
 }

@@ -30,11 +30,12 @@
       } @else {
         <ul class="envelopes" aria-label="People you write to">
           @for (entry of list; track entry.with.handle) {
-            <li>
+            <li class="envelopes__item">
               <a
                 class="envelope"
                 [class.envelope--sealed]="entry.unreadCount > 0"
                 [attr.data-stack]="stackOf(entry)"
+                [attr.data-envelope]="entry.envelope ?? 'cream'"
                 [style.--ink-them]="inkOf(entry).color"
                 [routerLink]="['/letter', entry.with.handle]"
               >
@@ -75,11 +76,61 @@
                   </span>
                 </span>
               </a>
+              <button
+                class="envelope-choice"
+                type="button"
+                [attr.aria-expanded]="choosingFor() === entry.with.handle"
+                [attr.aria-label]="'Envelope for ' + entry.with.displayName"
+                (click)="toggleEnvelopes(entry.with.handle)"
+              >
+                {{ choosingFor() === entry.with.handle ? 'done' : 'change envelope' }}
+              </button>
+              @if (choosingFor() === entry.with.handle) {
+                <div class="swatches" role="radiogroup" [attr.aria-label]="'Envelope for ' + entry.with.displayName">
+                  @for (option of envelopes; track option.name) {
+                    <button
+                      class="swatch"
+                      type="button"
+                      role="radio"
+                      [attr.data-envelope]="option.name"
+                      [attr.aria-checked]="(entry.envelope ?? 'cream') === option.name"
+                      [attr.aria-label]="option.label"
+                      [title]="option.label"
+                      (click)="chooseEnvelope(entry, option.name)"
+                    ></button>
+                  }
+                </div>
+              }
             </li>
           }
         </ul>
       }
     }
+
+    <section class="pen" aria-label="Your ink">
+      @if (isInkOpen()) {
+        <div class="pen__card">
+          <app-ink-picker
+            legend="The ink you write in"
+            [value]="letters.me()?.ink ?? null"
+            [fallback]="myInk()"
+            [sample]="'Yours, ' + (letters.me()?.displayName ?? '')"
+            (chosen)="chooseInk($event)"
+          />
+          <p class="pen__note">Letters you have sent keep the ink they were sealed in.</p>
+          <button class="aside" type="button" (click)="isInkOpen.set(false)">Done</button>
+        </div>
+      } @else {
+        <p class="pen__line">
+          @if (letters.me()?.ink) {
+            You write in <span class="pen__ink" [style.color]="myInk().color">{{ myInk().label.toLowerCase() }}</span> ink.
+          } @else {
+            Your ink was picked for you.
+          }
+          <button class="aside" type="button" (click)="isInkOpen.set(true)">Choose your ink</button>
+        </p>
+      }
+    </section>
 
     <section class="notecard" aria-label="Invites">
       @if (invite(); as draft) {

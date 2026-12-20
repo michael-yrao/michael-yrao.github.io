@@ -4,9 +4,12 @@ import { AuthService } from '../../core/auth/auth.service';
 import { WORKER_API_URL } from '../../core/data/site-links';
 import {
   InviteRedeemResponse,
+  LetterInk,
   LetterPerson,
+  LettersMeResponse,
   LettersSessionResponse,
   PasskeyOptionsResponse,
+  isLetterInk,
 } from './letters-contract';
 
 export const LETTERS_API_URL = `${WORKER_API_URL}letters/`;
@@ -43,7 +46,8 @@ export function parseStoredSession(value: unknown, now: number = Date.now()): St
   return {
     token: v['token'] as string,
     expiresAt: v['expiresAt'] as string,
-    me: { handle: me['handle'] as string, displayName: me['displayName'] as string },
+    // A session stored before inks existed has none: it reads as "not chosen" until the next refresh.
+    me: { handle: me['handle'] as string, displayName: me['displayName'] as string, ink: isLetterInk(me['ink']) ? me['ink'] : null },
     canInvite: v['canInvite'] as boolean,
   };
 }
@@ -140,6 +144,28 @@ export class LettersSessionService {
     return response;
   }
 
+  /** Changes the pen the signed-in person writes in from now on; false when the Worker refused or was unreachable. */
+  async setInk(ink: LetterInk | null): Promise<boolean> {
+    try {
+      const response = await this.request('me', { method: 'PUT', body: JSON.stringify({ ink }) });
+      if (!response.ok) return false;
+      this.keepMe((await response.json()) as LettersMeResponse);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Re-reads who is signed in, so an ink chosen on another device shows here too. */
+  async refreshMe(): Promise<void> {
+    try {
+      const response = await this.request('me');
+      if (response.ok) this.keepMe((await response.json()) as LettersMeResponse);
+    } catch {
+      // Offline: the stored copy stands.
+    }
+  }
+
   async signOut(everywhere = false): Promise<void> {
     try {
       await this.request(everywhere ? 'session/signout?all=1' : 'session/signout', { method: 'POST' });
@@ -147,6 +173,14 @@ export class LettersSessionService {
       // Signed out locally either way; the server session expires on its own.
     }
     this.clear();
+  }
+
+  private keepMe(answer: LettersMeResponse): void {
+    const current = this.session();
+    if (current === null || typeof answer?.me?.handle !== 'string') return;
+    const stored: StoredLettersSession = { ...current, me: answer.me, canInvite: answer.canInvite };
+    writeStored(stored);
+    this.session.set(stored);
   }
 
   private clear(): void {

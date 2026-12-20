@@ -5,25 +5,31 @@ import { sha256Hex } from '../crypto/snapshot';
 import { bearerToken, failure, fetchUser, isRecord, type FetchImpl, type HeaderMap } from '../github/write-file';
 import { gateOrigin, preflight, type PatternSenseEnv } from '../pattern-sense/handler';
 import { backupLetters, type LettersBackupEnv } from './backup';
-import type {
-  CorrespondencesResponse,
-  DraftInput,
-  InviteCreateResponse,
-  InviteKind,
-  InvitePreviewResponse,
-  InviteRedeemResponse,
-  Letter,
-  LetterPerson,
-  LetterResponse,
-  LettersMeResponse,
-  LettersSessionResponse,
-  PasskeyOptionsResponse,
-  ThreadResponse,
+import {
+  isLetterEnvelope,
+  isLetterInk,
+  letterNameProblem,
+  letterSlug,
+  pairInks,
+  type CorrespondencesResponse,
+  type DraftInput,
+  type InviteCreateResponse,
+  type InviteKind,
+  type InvitePreviewResponse,
+  type InviteRedeemResponse,
+  type Letter,
+  type LetterPerson,
+  type LetterResponse,
+  type LettersMeResponse,
+  type LettersSessionResponse,
+  type PasskeyOptionsResponse,
+  type LetterInk,
+  type ThreadResponse,
 } from './contract';
 import { randomHex } from './encoding';
 import { webAuthnPasskeys, type Passkeys, type Relying } from './passkey';
-import { citedNumbers, isPassageOf, quotesOf } from './quotes';
-import { openLetter, sealLetter } from './seal';
+import { citedSlugs, isPassageOf, quotesOf } from './quotes';
+import { nameKeyOf, openLetter, sealLetter } from './seal';
 import {
   accountByGithub,
   accountByHandle,
@@ -42,17 +48,21 @@ import {
   insertSession,
   listCorrespondences,
   markRead,
+  nameTaken,
   openInvite,
+  pairById,
   pairWith,
   passkeyById,
   passkeysOf,
   releaseInvite,
   sendDraft,
-  sentLettersNumbered,
+  sentLettersNamed,
+  setEnvelope,
   sessionAccount,
   takeChallenge,
   threadLetters,
   touchPasskey,
+  updateAccountInk,
   updateDraft,
   visibleLetter,
   type AccountRow,
@@ -158,8 +168,13 @@ function isoAfter(nowIso: string, ms: number): string {
   return new Date(Date.parse(nowIso) + ms).toISOString();
 }
 
+/** A stored ink as the contract's type: anything the list no longer has reads as not chosen. */
+function inkOf(stored: string | null): LetterInk | null {
+  return isLetterInk(stored) ? stored : null;
+}
+
 function personOf(account: AccountRow): LetterPerson {
-  return { handle: account.handle, displayName: account.display_name };
+  return { handle: account.handle, displayName: account.display_name, ink: inkOf(account.ink) };
 }
 
 export function isHandle(text: string): boolean {
@@ -248,7 +263,7 @@ async function handleGithubSession(call: Call): Promise<Response> {
     if (!mayCreate) return failure(HTTP_FORBIDDEN, 'no-account', call.cors);
     const handle = await freeHandleFor(call.db, user.login);
     if (handle === null) return failure(HTTP_CONFLICT, 'handle-taken', call.cors);
-    account = { id: crypto.randomUUID(), handle, display_name: user.login, github_login: user.login };
+    account = { id: crypto.randomUUID(), handle, display_name: user.login, github_login: user.login, ink: null };
     await insertAccountStatement(call.db, account, call.nowIso).run();
   }
   return json(await issueSession(call, account), call.cors);
@@ -257,6 +272,17 @@ async function handleGithubSession(call: Call): Promise<Response> {
 async function handleMe(call: Signed): Promise<Response> {
   const response: LettersMeResponse = { me: personOf(call.me), canInvite: canInvite(call.env, call.me) };
   return json(response, call.cors);
+}
+
+/** `{ ink }` sets the pen the caller writes in from now on (null: back to the one picked for them). */
+async function handleSetInk(call: Signed): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_WRITES);
+  if (refusal !== null) return refusal;
+  const body = await parseJson(call.request);
+  const ink = isRecord(body) ? body['ink'] : undefined;
+  if (ink !== null && !isLetterInk(ink)) return failure(HTTP_BAD_REQUEST, 'invalid-ink', call.cors);
+  await updateAccountInk(call.db, call.me.id, ink);
+  return handleMe({ ...call, me: { ...call.me, ink } });
 }
 
 async function handleSignOut(call: Signed): Promise<Response> {
@@ -422,7 +448,7 @@ async function inviteAccount(call: Call, invite: InviteRow): Promise<{ account: 
   if (invite.kind !== 'new-account') return null;
   // The id is derived from the invite so the options and the redeem agree on it without storing a row.
   const id = (await sha256Hex(`account:${invite.token_hash}`)).slice(0, 32);
-  return { account: { id, handle: invite.handle, display_name: invite.display_name, github_login: null }, isNew: true };
+  return { account: { id, handle: invite.handle, display_name: invite.display_name, github_login: null, ink: null }, isNew: true };
 }
 
 async function handleInviteRegisterOptions(call: Call, token: string): Promise<Response> {
@@ -513,36 +539,58 @@ async function handleCorrespondences(call: Signed): Promise<Response> {
   const rows = await listCorrespondences(call.db, call.me.id);
   const response: CorrespondencesResponse = {
     correspondences: rows.map((row) => ({
-      with: { handle: row.other_handle, displayName: row.other_name },
+      with: { handle: row.other_handle, displayName: row.other_name, ink: inkOf(row.other_ink) },
       lastSentAt: row.last_sent_at,
       sentCount: row.sent_count,
       unreadCount: row.unread_count,
+      envelope: isLetterEnvelope(row.envelope) ? row.envelope : null,
     })),
   };
   return json(response, call.cors);
 }
 
-async function toLetter(call: Signed, row: LetterRow, authors: ReadonlyMap<string, string>): Promise<Letter> {
+/** `{ envelope }` chooses the envelope the caller keeps this person's letters in; only the caller sees it. */
+async function handleSetEnvelope(call: Signed, handle: string): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_WRITES);
+  if (refusal !== null) return refusal;
+  const pair = await pairWith(call.db, call.me.id, handle);
+  if (pair === null) return notFound(call.cors);
+  const body = await parseJson(call.request);
+  const envelope = isRecord(body) ? body['envelope'] : undefined;
+  if (envelope !== null && !isLetterEnvelope(envelope)) return failure(HTTP_BAD_REQUEST, 'invalid-envelope', call.cors);
+  await setEnvelope(call.db, pair.id, call.me.id, envelope);
+  return noContent(call.cors);
+}
+
+interface Author {
+  readonly handle: string;
+  readonly ink: string | null;
+}
+
+async function toLetter(call: Signed, row: LetterRow, authors: ReadonlyMap<string, Author>): Promise<Letter> {
   const text = await openLetter(call.key, row.sealed);
+  const author = authors.get(row.author_id);
   return {
     id: row.id,
     number: row.number,
     status: row.status,
-    author: authors.get(row.author_id) ?? '',
+    author: author?.handle ?? '',
     title: text.title,
     body: text.body,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     sentAt: row.sent_at,
     readAt: row.read_at,
+    // A sent letter keeps the ink it was sealed in; a draft is still in its author's hand.
+    ink: inkOf(row.status === 'sent' ? row.ink : (author?.ink ?? null)),
   };
 }
 
-async function authorsOf(call: Signed, row: LetterRow): Promise<Map<string, string>> {
-  const authors = new Map([[call.me.id, call.me.handle]]);
+async function authorsOf(call: Signed, row: LetterRow): Promise<Map<string, Author>> {
+  const authors = new Map<string, Author>([[call.me.id, call.me]]);
   if (row.author_id !== call.me.id) {
     const author = await accountById(call.db, row.author_id);
-    if (author !== null) authors.set(author.id, author.handle);
+    if (author !== null) authors.set(author.id, author);
   }
   return authors;
 }
@@ -550,13 +598,13 @@ async function authorsOf(call: Signed, row: LetterRow): Promise<Map<string, stri
 async function handleThread(call: Signed, handle: string): Promise<Response> {
   const pair = await pairWith(call.db, call.me.id, handle);
   if (pair === null) return notFound(call.cors);
-  const authors = new Map([
-    [call.me.id, call.me.handle],
-    [pair.other_id, pair.other_handle],
+  const authors = new Map<string, Author>([
+    [call.me.id, call.me],
+    [pair.other_id, { handle: pair.other_handle, ink: pair.other_ink }],
   ]);
   const rows = await threadLetters(call.db, pair.id, call.me.id);
   const response: ThreadResponse = {
-    with: { handle: pair.other_handle, displayName: pair.other_name },
+    with: { handle: pair.other_handle, displayName: pair.other_name, ink: inkOf(pair.other_ink) },
     me: personOf(call.me),
     letters: await Promise.all(rows.map((row) => toLetter(call, row, authors))),
   };
@@ -607,33 +655,51 @@ async function handleDeleteDraft(call: Signed, id: string): Promise<Response> {
   return noContent(call.cors);
 }
 
-/** Null when every cited quote is a passage of the letter it cites; else the 422 naming the first that is not. */
+/** Null when every cited quote is a passage of the letter it names; else the 422 naming the first that is not. */
 async function quoteRefusal(call: Signed, draft: LetterRow, body: string): Promise<Response | null> {
-  const cited = await sentLettersNumbered(call.db, draft.correspondence_id, citedNumbers(body));
-  const sources = new Map<number, string>();
+  const keyOf = (slug: string) => nameKeyOf(call.key, draft.correspondence_id, slug);
+  const cited = await sentLettersNamed(call.db, draft.correspondence_id, await Promise.all(citedSlugs(body).map(keyOf)));
+  const sources = new Map<string, string>();
   for (const row of cited) {
-    if (row.number !== null) sources.set(row.number, (await openLetter(call.key, row.sealed)).body);
+    if (row.name_key !== null) sources.set(row.name_key, (await openLetter(call.key, row.sealed)).body);
   }
   for (const quote of quotesOf(body)) {
     if (quote.source === null) continue;
-    const source = sources.get(quote.source);
+    const source = sources.get(await keyOf(letterSlug(quote.source)));
     if (source === undefined || !isPassageOf(quote.text, source)) {
-      return json({ error: 'bad-quote', number: quote.source }, call.cors, HTTP_UNPROCESSABLE);
+      return json({ error: 'bad-quote', name: quote.source }, call.cors, HTTP_UNPROCESSABLE);
     }
   }
   return null;
 }
 
+/**
+ * Sends a draft. It needs a name the pair hasn't used (`needs-name`/`bad-name`/`long-name` 422,
+ * `name-taken` 409), a body, and quotes that are real passages of the letters they name.
+ */
 async function handleSend(call: Signed, id: string): Promise<Response> {
   const refusal = await limit(call, call.env.LETTERS_WRITES);
   if (refusal !== null) return refusal;
   const draft = await visibleLetter(call.db, id, call.me.id);
   if (draft === null || draft.status !== 'draft' || draft.author_id !== call.me.id) return notFound(call.cors);
   const text = await openLetter(call.key, draft.sealed);
+  const nameProblem = letterNameProblem(text.title);
+  if (nameProblem !== null) return failure(HTTP_UNPROCESSABLE, nameProblem, call.cors);
   if (text.body.trim() === '') return failure(HTTP_UNPROCESSABLE, 'empty-letter', call.cors);
+  const nameKey = await nameKeyOf(call.key, draft.correspondence_id, letterSlug(text.title));
+  if (await nameTaken(call.db, draft.correspondence_id, nameKey)) return failure(HTTP_CONFLICT, 'name-taken', call.cors);
   const badQuote = await quoteRefusal(call, draft, text.body);
   if (badQuote !== null) return badQuote;
-  if (!(await sendDraft(call.db, id, call.me.id, call.nowIso))) return notFound(call.cors);
+  // Sealed in the ink the sender writes in with this person now, picked or chosen, so it never changes later.
+  const pair = await pairById(call.db, draft.correspondence_id, call.me.id);
+  if (pair === null) return notFound(call.cors);
+  const ink = pairInks(
+    { handle: call.me.handle, ink: inkOf(call.me.ink) },
+    { handle: pair.other_handle, ink: inkOf(pair.other_ink) },
+  ).me;
+  const outcome = await sendDraft(call.db, id, call.me.id, { nameKey, ink }, call.nowIso);
+  if (outcome === 'name-taken') return failure(HTTP_CONFLICT, 'name-taken', call.cors);
+  if (outcome === 'not-found') return notFound(call.cors);
   scheduleBackup(call);
   return letterResponse(call, id);
 }
@@ -655,7 +721,7 @@ interface Route {
 const ROUTES: readonly Route[] = [
   { pattern: /^session\/github$/, methods: { POST: handleGithubSession } },
   { pattern: /^session\/signout$/, methods: { POST: signed(handleSignOut) } },
-  { pattern: /^me$/, methods: { GET: signed(handleMe) } },
+  { pattern: /^me$/, methods: { GET: signed(handleMe), PUT: signed(handleSetInk) } },
   { pattern: /^passkey\/options$/, methods: { POST: handlePasskeyOptions } },
   { pattern: /^passkey\/verify$/, methods: { POST: handlePasskeyVerify } },
   { pattern: /^invites$/, methods: { POST: signed(handleCreateInvite) } },
@@ -665,6 +731,7 @@ const ROUTES: readonly Route[] = [
   { pattern: /^correspondences$/, methods: { GET: signed(handleCorrespondences) } },
   { pattern: /^with\/([^/]+)$/, methods: { GET: signed(handleThread) } },
   { pattern: /^with\/([^/]+)\/drafts$/, methods: { POST: signed(handleCreateDraft) } },
+  { pattern: /^with\/([^/]+)\/envelope$/, methods: { PUT: signed(handleSetEnvelope) } },
   { pattern: /^drafts\/([^/]+)$/, methods: { PUT: signed(handleUpdateDraft), DELETE: signed(handleDeleteDraft) } },
   { pattern: /^drafts\/([^/]+)\/send$/, methods: { POST: signed(handleSend) } },
   { pattern: /^letters\/([^/]+)\/read$/, methods: { POST: signed(handleRead) } },

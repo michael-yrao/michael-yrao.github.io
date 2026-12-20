@@ -10,6 +10,16 @@
             {{ invite.from.displayName }} would like the two of you to write letters to each other. Only the two of you
             can read them, and a letter, once sent, stays exactly as it was written.
           </p>
+          <div class="card__ink">
+            <app-ink-picker
+              legend="Choose the ink you'll write in"
+              [value]="ink()"
+              [fallback]="pickedInk(invite.handle)"
+              [sample]="'Yours, ' + invite.displayName"
+              [disabled]="isBusy()"
+              (chosen)="ink.set($event)"
+            />
+          </div>
           <p class="card__muted">
             Save a passkey on this device (Face ID, a fingerprint or your device PIN). It is how you open your letters
             from now on. There is no password.

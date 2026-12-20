@@ -1,15 +1,49 @@
-import { Letter, LetterPerson } from './letters-contract';
+import {
+  Letter,
+  LetterInk,
+  LetterNameProblem,
+  LetterPerson,
+  inkPickedFor,
+  letterNameProblem,
+  letterSlug,
+  pairInks,
+} from './letters-contract';
 
 export const STATUS_UNPROCESSABLE = 422;
 export const STATUS_CONFLICT = 409;
 export const STATUS_FORBIDDEN = 403;
 export const STATUS_TOO_MANY = 429;
 
-/** A letter's heading: its title, or `Letter n` (or `Draft`) when it has none. */
-export function letterLabel(letter: Pick<Letter, 'title' | 'number'>): string {
-  if (letter.title.trim() !== '') return letter.title;
-  return letter.number === null ? 'Draft' : `Letter ${letter.number}`;
+/** A letter's heading: its name, or `Unnamed draft` for a draft that has none yet. */
+export function letterLabel(letter: Pick<Letter, 'title'>): string {
+  return letter.title.trim() === '' ? 'Unnamed draft' : letter.title.trim();
 }
+
+/** The last segment of a sent letter's link: its name as a reference (see `letterSlug`). */
+export function letterPath(letter: Pick<Letter, 'title'>): string {
+  return letterSlug(letter.title);
+}
+
+/** The sent letter a link names; the link is read as a name too, so `The-Lake` finds "The lake". */
+export function letterNamed(letters: readonly Letter[], name: string): Letter | null {
+  const slug = letterSlug(name);
+  if (slug === '') return null;
+  return letters.find((letter) => letter.status === 'sent' && letterSlug(letter.title) === slug) ?? null;
+}
+
+/** Why the composer's name can't be sealed, in words; null when it can. A name the pair has used counts. */
+export function nameRefusal(name: string, letters: readonly Letter[]): string | null {
+  const problem = letterNameProblem(name);
+  if (problem !== null) return NAME_MESSAGES[problem];
+  return letterNamed(letters, name) === null ? null : NAME_TAKEN;
+}
+
+export const NAME_TAKEN = 'One of your letters already has this name. Letters are found by name, so give it its own.';
+export const NAME_MESSAGES: Readonly<Record<LetterNameProblem, string>> = {
+  'needs-name': 'Name this letter before sealing it. A reply quotes it by name.',
+  'bad-name': 'A name needs a letter or a number in it, and no square brackets.',
+  'long-name': 'Keep the name shorter: it goes on every quote of this letter.',
+};
 
 /** The sent letters newest first, for the thread's list. */
 export function newestFirst(letters: readonly Letter[]): Letter[] {
@@ -21,16 +55,15 @@ export function draftsOf(letters: readonly Letter[]): Letter[] {
   return letters.filter((letter) => letter.status === 'draft').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-/** The sent letters either side of letter `number`: previous is the older one. */
+/** The sent letters either side of `letter` in sending order: previous is the older one. */
 export function lettersBeside(
   letters: readonly Letter[],
-  number: number,
+  letter: Letter | null,
 ): { previous: Letter | null; next: Letter | null } {
-  const sent = letters.filter((letter) => letter.status === 'sent');
-  return {
-    previous: sent.find((letter) => letter.number === number - 1) ?? null,
-    next: sent.find((letter) => letter.number === number + 1) ?? null,
-  };
+  const sent = letters.filter((entry) => entry.status === 'sent').sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
+  const at = letter === null ? -1 : sent.findIndex((entry) => entry.id === letter.id);
+  if (at < 0) return { previous: null, next: null };
+  return { previous: sent[at - 1] ?? null, next: sent[at + 1] ?? null };
 }
 
 /** The display name of a letter's author, from the two people in the pair. */
@@ -66,38 +99,37 @@ export function dateOf(iso: string | null): string {
 // ---- the look of a correspondence ----
 
 /** A pen: each person writes in one, so a letter (and a quote of it) shows whose hand it is in. */
-export interface Ink { name: string; color: string }
+export interface Ink { name: LetterInk; label: string; color: string }
 
-/** Dark enough to read on cream paper (contrast 7:1 or more on #fbf6ea). */
+/** In the contract's order. Dark enough to read on cream paper: contrast 7.9:1 or more on #fbf6ea. */
 export const INKS: readonly Ink[] = [
-  { name: 'midnight', color: '#1f3a68' },
-  { name: 'oxblood', color: '#7d2620' },
-  { name: 'forest', color: '#23523a' },
-  { name: 'violet', color: '#4b2c6b' },
-  { name: 'sepia', color: '#6a4321' },
+  { name: 'midnight', label: 'Midnight', color: '#1f3a68' },
+  { name: 'oxblood', label: 'Oxblood', color: '#7d2620' },
+  { name: 'forest', label: 'Forest', color: '#23523a' },
+  { name: 'violet', label: 'Violet', color: '#4b2c6b' },
+  { name: 'sepia', label: 'Sepia', color: '#6a4321' },
+  { name: 'teal', label: 'Teal', color: '#1d5257' },
+  { name: 'plum', label: 'Plum', color: '#6e2148' },
+  { name: 'graphite', label: 'Graphite', color: '#3b3f46' },
 ];
 
-function inkIndex(handle: string): number {
-  let hash = 0;
-  for (const char of handle) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  return hash % INKS.length;
+/** The ink of that name (an unknown name reads as the first). */
+export function inkNamed(name: LetterInk): Ink {
+  return INKS.find((ink) => ink.name === name) ?? INKS[0];
 }
 
-/** A person's own ink, before any clash with the person they write to. */
+/** The ink picked for someone who hasn't chosen one, before any clash with the person they write to. */
 export function inkOfHandle(handle: string): Ink {
-  return INKS[inkIndex(handle)];
+  return inkNamed(inkPickedFor(handle));
 }
 
-/**
- * The two inks of a pair. A person keeps one ink everywhere; when two people would share one, the
- * handle that sorts later takes the next, so both of them see the same two colours.
- */
-export function inksOf(me: string, other: string): { me: Ink; other: Ink } {
-  const mine = inkIndex(me);
-  const theirs = inkIndex(other);
-  if (mine !== theirs) return { me: INKS[mine], other: INKS[theirs] };
-  const shifted = (mine + 1) % INKS.length;
-  return me < other ? { me: INKS[mine], other: INKS[shifted] } : { me: INKS[shifted], other: INKS[theirs] };
+/** The two inks of a pair as colours, by the contract's `pairInks` (the rule the Worker stamps letters by). */
+export function inksOf(
+  me: Pick<LetterPerson, 'handle' | 'ink'>,
+  other: Pick<LetterPerson, 'handle' | 'ink'>,
+): { me: Ink; other: Ink } {
+  const names = pairInks(me, other);
+  return { me: inkNamed(names.me), other: inkNamed(names.other) };
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;

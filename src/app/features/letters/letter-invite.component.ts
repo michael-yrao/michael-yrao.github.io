@@ -1,10 +1,11 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
-import { InvitePreviewResponse, InviteRedeemResponse } from './letters-contract';
+import { LetterInkPickerComponent } from './letter-ink-picker.component';
+import { InvitePreviewResponse, InviteRedeemResponse, LetterInk } from './letters-contract';
 import { LettersDeskComponent } from './letters-desk.component';
 import { LETTERS_API_URL, LettersSessionService } from './letters-session.service';
-import { STATUS_CONFLICT, initialOf } from './letters-view';
+import { STATUS_CONFLICT, inkOfHandle, initialOf } from './letters-view';
 
 const MESSAGE_GONE = 'This invite has been used or has expired. Ask for a new one.';
 const MESSAGE_UNREACHABLE = "Couldn't reach the server.";
@@ -14,7 +15,7 @@ const MESSAGE_OWN = "That's your own invite: send it to the person you want to w
 /** /letter/invite/:token: shows who is inviting, then saves a passkey (or, for a signed-in account, accepts). */
 @Component({
   selector: 'app-letter-invite',
-  imports: [RouterLink, LettersDeskComponent],
+  imports: [RouterLink, LettersDeskComponent, LetterInkPickerComponent],
   templateUrl: './letter-invite.component.html',
   styleUrls: ['./letter-invite.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -30,6 +31,9 @@ export class LetterInviteComponent implements OnInit {
   readonly isBusy = signal(false);
   readonly isLoading = signal(true);
   readonly initialOf = initialOf;
+  readonly pickedInk = inkOfHandle;
+  /** The ink a new correspondent chose before saving their passkey; kept once they have an account. */
+  readonly ink = signal<LetterInk | null>(null);
 
   ngOnInit(): void {
     void this.loadPreview();
@@ -46,6 +50,10 @@ export class LetterInviteComponent implements OnInit {
         this.error.set(MESSAGE_PASSKEY);
         return;
       }
+      // The account exists only now, so the ink waits until here. If keeping it fails, the person
+      // still lands in their letters and can choose it again from the desk.
+      const ink = this.ink();
+      if (ink !== null && redeemed.session !== null) await this.letters.setInk(ink);
       void this.router.navigateByUrl(this.landingOf(redeemed));
     } finally {
       this.isBusy.set(false);

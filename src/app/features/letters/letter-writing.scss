@@ -26,12 +26,23 @@
   font-weight: 500;
 }
 
+.writing__error {
+  margin: 0.5rem 0 0;
+}
+
+.writing__name-note {
+  margin: 0.35rem 0 0;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+  font-style: italic;
+}
+
 .composer__body {
   display: block;
   box-sizing: border-box;
   width: 100%;
   min-height: 20rem;
-  margin-top: 1.25rem;
+  margin-top: 1rem;
   padding: 0;
   background: transparent linear-gradient(to bottom, transparent calc(2rem - 1px), var(--paper-line) calc(2rem - 1px)) 0 0 / 100% 2rem local;
   border: 0;

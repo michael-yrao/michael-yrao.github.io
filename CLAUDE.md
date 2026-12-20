@@ -185,12 +185,14 @@ AES-256-GCM at rest, an encrypted snapshot in a private backup repo. Rules that 
 
 - `worker/src/letters/contract.ts` is mirrored byte-for-byte in `src/app/features/letters/letters-contract.ts`; change both in the same edit (`npm run check:contract-mirror`).
 - The schema is `worker/migrations/NNNN_*.sql`. Never edit a migration that has shipped; add the next number. `worker.yml` applies migrations before each deploy, and the specs run every migration on node:sqlite (`worker/src/letters/testing/d1-fake.ts`), so a spec failure there is a real SQL failure.
-- A sent letter never changes, and that is what makes quotes honest: the Worker refuses a `> [n]` quote that isn't a passage of letter n. Don't add editing of sent letters without redesigning quotes.
+- A sent letter never changes, and that is what makes quotes honest: the Worker refuses a `> [name]` quote that isn't a passage of the pair's letter of that name. Don't add editing of sent letters (their names included) without redesigning quotes.
+- A letter is referred to by its name, never its number: links end in `letterSlug(name)` and quotes cite `[name]`. A name is required to send and unique per pair by slug, held by the `name_key` HMAC column (names are sealed). `number` stays for ordering only; don't show it.
 - A letter or pair the caller isn't in answers 404, never 403. Every letter query in `store.ts` is scoped to the caller's pairs; keep it that way.
 - `LETTERS_OPEN_INVITES` (wrangler vars) is the switch from owner-only invites to anyone inviting. It is `"false"` until the owner decides otherwise.
 - The site's markup parser is shared (`src/app/shared/markup/blocks.ts`); quotes are opt-in (`{ quotes: true }`), off for the diary.
 - Letters are their own world so they can move off this site: `app.component` hides the site bar and footer on `/letter*`, every page sits inside `LettersDeskComponent` (fonts, colours, the signed-in bar), and `_letters.scss` reads none of the site's theme tokens. Keep new letters styling on the `--desk`/`--paper`/`--ink*` properties, not `--color-*`.
-- Each person writes in one ink (`inksOf` in `letters-view.ts`, the same two colours on both sides of a pair); a quote keeps the ink of the letter it came from.
+- Each person picks their ink (`PUT me`); `pairInks` in the contract decides a pair's two inks for anyone who hasn't (the same on both sides), and the Worker stamps each letter with its writer's ink at send, so a letter, and a quote of it, keeps its colour when the pen changes. Colours live on the site (`INKS`); ink names live in the contract.
+- Envelopes are per person per pair (`envelopes` table, `PUT with/:handle/envelope`) and private to the chooser.
 
 ## Lint & test
 

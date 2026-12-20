@@ -1,0 +1,83 @@
+@use 'letters' as letters;
+
+.inks {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+
+  &__legend {
+    @include letters.small-caps;
+    margin-bottom: 0.6rem;
+    padding: 0;
+    color: var(--ink-muted);
+  }
+
+  &__row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.55rem;
+  }
+
+  &__choice {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.2rem;
+    width: 3.45rem;
+    cursor: pointer;
+
+    input {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+  }
+
+  // A drop of ink: an irregular round, darker where it pooled.
+  &__blot {
+    width: 1.9rem;
+    height: 1.9rem;
+    border-radius: 52% 48% 55% 45% / 47% 55% 45% 53%;
+    background: radial-gradient(circle at 38% 34%, color-mix(in srgb, var(--blot) 70%, white) 0 12%, var(--blot) 46%, color-mix(in srgb, var(--blot) 80%, black) 100%);
+    box-shadow: 0 0 0 2px transparent, 0 0 0 3px transparent;
+    transition: transform 160ms ease, box-shadow 160ms ease;
+  }
+
+  &__label {
+    color: var(--ink-muted);
+    font-size: 0.82rem;
+    font-style: italic;
+  }
+
+  &__choice:hover &__blot {
+    transform: scale(1.08);
+  }
+
+  input:checked + &__blot {
+    box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--blot);
+  }
+
+  input:checked ~ &__label {
+    color: var(--blot);
+    font-weight: 600;
+  }
+
+  input:focus-visible + &__blot {
+    outline: 2px solid var(--blot);
+    outline-offset: 5px;
+  }
+
+  &__sample {
+    margin: 0.75rem 0 0;
+    font-family: var(--hand);
+    font-size: 1.9rem;
+    line-height: 1.1;
+    transition: color 200ms ease;
+  }
+
+  &:disabled {
+    opacity: 0.6;
+  }
+}

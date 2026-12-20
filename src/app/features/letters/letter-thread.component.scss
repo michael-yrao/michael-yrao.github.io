@@ -451,7 +451,8 @@
     flex-direction: column;
     align-items: center;
     gap: 0.1rem;
-    margin-top: 0.6rem;
+    // Clear of the seal, which sits on the flap's point.
+    margin-top: 1.9rem;
   }
 
   &__invite {

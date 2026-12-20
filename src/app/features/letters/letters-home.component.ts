@@ -2,10 +2,30 @@ import { ChangeDetectionStrategy, Component, OnInit, computed, effect, inject, s
 import { DOCUMENT } from '@angular/common';
 import { RouterLink } from '@angular/router';
 
-import { Correspondence, CorrespondencesResponse, InviteCreateResponse, InviteKind } from './letters-contract';
+import { LetterInkPickerComponent } from './letter-ink-picker.component';
+import {
+  Correspondence,
+  CorrespondencesResponse,
+  InviteCreateResponse,
+  InviteKind,
+  LETTER_ENVELOPES,
+  LetterEnvelope,
+  LetterInk,
+} from './letters-contract';
 import { LettersDeskComponent } from './letters-desk.component';
 import { LettersSessionService } from './letters-session.service';
-import { Ink, STATUS_CONFLICT, STATUS_FORBIDDEN, dateOf, greetingFor, initialOf, inksOf, inviteLink } from './letters-view';
+import {
+  Ink,
+  STATUS_CONFLICT,
+  STATUS_FORBIDDEN,
+  dateOf,
+  greetingFor,
+  inkNamed,
+  inkOfHandle,
+  initialOf,
+  inksOf,
+  inviteLink,
+} from './letters-view';
 
 const COPIED_MS = 2000;
 const MESSAGE_UNREACHABLE = "Couldn't reach the server.";
@@ -13,6 +33,14 @@ const MESSAGE_PASSKEY = "That passkey didn't sign you in.";
 const MESSAGE_HANDLE_TAKEN = 'That handle is taken.';
 const MESSAGE_INVITE_FAILED = "Couldn't make the invite.";
 const MESSAGE_INVITES_CLOSED = 'Only the site owner can invite people for now.';
+const MESSAGE_INK_FAILED = "Couldn't change your ink. Your letters keep the one they had.";
+const MESSAGE_ENVELOPE_FAILED = "Couldn't change the envelope.";
+
+/** The envelopes to choose from, with the words a screen reader says for each. */
+export const ENVELOPES: readonly { name: LetterEnvelope; label: string }[] = LETTER_ENVELOPES.map((name) => ({
+  name,
+  label: { cream: 'Cream', kraft: 'Kraft paper', airmail: 'Airmail', blush: 'Blush', sage: 'Sage', slate: 'Slate', night: 'Midnight blue', linen: 'Linen' }[name],
+}));
 
 /** The form's working copy of the invite being made. */
 interface InviteDraft { kind: InviteKind; displayName: string; handle: string }
@@ -45,9 +73,9 @@ export function stackOf(entry: Correspondence): 1 | 2 | 3 {
 /** /letter: sign in, then an envelope for each person you write to, and invites. */
 @Component({
   selector: 'app-letters-home',
-  imports: [RouterLink, LettersDeskComponent],
+  imports: [RouterLink, LettersDeskComponent, LetterInkPickerComponent],
   templateUrl: './letters-home.component.html',
-  styleUrls: ['./letters-home.component.scss'],
+  styleUrls: ['./letters-home.component.scss', './letters-envelopes.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LettersHomeComponent implements OnInit {
@@ -61,6 +89,18 @@ export class LettersHomeComponent implements OnInit {
   readonly invite = signal<InviteDraft | null>(null);
   readonly inviteUrl = signal('');
   readonly isCopied = signal(false);
+  readonly isInkOpen = signal(false);
+  /** The handle whose envelope choices are showing, or null. */
+  readonly choosingFor = signal<string | null>(null);
+  readonly envelopes = ENVELOPES;
+  /** The ink the signed-in person writes in: their choice, else the one picked from their handle. */
+  readonly myInk = computed<Ink>(() => {
+    const me = this.letters.me();
+    if (me === null) return inkOfHandle('');
+    return me.ink === null ? inkOfHandle(me.handle) : inkNamed(me.ink);
+  });
+  /** Only a new session reloads the envelopes, not a change to the signed-in person's ink. */
+  private readonly token = computed(() => this.letters.session()?.token ?? null);
   readonly dateOf = dateOf;
   readonly initialOf = initialOf;
   readonly stackOf = stackOf;
@@ -73,7 +113,7 @@ export class LettersHomeComponent implements OnInit {
 
   constructor() {
     effect(() => {
-      if (this.letters.session() === null) untracked(() => this.correspondences.set(null));
+      if (this.token() === null) untracked(() => this.correspondences.set(null));
       else untracked(() => void this.load());
     });
   }
@@ -135,7 +175,38 @@ export class LettersHomeComponent implements OnInit {
 
   /** The other person's ink, as the thread will show it. */
   inkOf(entry: Correspondence): Ink {
-    return inksOf(this.letters.me()?.handle ?? '', entry.with.handle).other;
+    return inksOf(this.letters.me() ?? { handle: '', ink: null }, entry.with).other;
+  }
+
+  async chooseInk(ink: LetterInk): Promise<void> {
+    this.error.set('');
+    if (!(await this.letters.setInk(ink))) this.error.set(MESSAGE_INK_FAILED);
+  }
+
+  toggleEnvelopes(handle: string): void {
+    this.choosingFor.update((current) => (current === handle ? null : handle));
+  }
+
+  /** Puts this person's letters in a different envelope; only the signed-in person ever sees it. */
+  async chooseEnvelope(entry: Correspondence, envelope: LetterEnvelope): Promise<void> {
+    const before = entry.envelope;
+    const withEnvelope = (value: LetterEnvelope | null) =>
+      this.correspondences.update((list) =>
+        list?.map((item) => (item.with.handle === entry.with.handle ? { ...item, envelope: value } : item)) ?? null,
+      );
+    withEnvelope(envelope);
+    this.error.set('');
+    try {
+      const response = await this.letters.request(`with/${encodeURIComponent(entry.with.handle)}/envelope`, {
+        method: 'PUT',
+        body: JSON.stringify({ envelope }),
+      });
+      if (response.ok) return;
+    } catch {
+      // shown below
+    }
+    withEnvelope(before);
+    this.error.set(MESSAGE_ENVELOPE_FAILED);
   }
 
   waitingOf(count: number): string {
@@ -165,6 +236,7 @@ export class LettersHomeComponent implements OnInit {
   }
 
   private async load(): Promise<void> {
+    void this.letters.refreshMe();
     try {
       const response = await this.letters.request('correspondences');
       if (!response.ok) return;

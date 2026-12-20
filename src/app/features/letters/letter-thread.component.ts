@@ -19,10 +19,13 @@ import { map } from 'rxjs';
 import { quoteMarkup } from '../../shared/markup/blocks';
 import { TouchPoint, swipeDirection } from '../../shared/utils/swipe';
 import { LetterBodyComponent, QuoteSource } from './letter-body.component';
-import { Letter, LetterResponse, ThreadResponse } from './letters-contract';
+import { Letter, LetterNameProblem, LetterResponse, ThreadResponse } from './letters-contract';
 import { LettersDeskComponent } from './letters-desk.component';
 import { LettersSessionService } from './letters-session.service';
 import {
+  NAME_MESSAGES,
+  NAME_TAKEN,
+  STATUS_CONFLICT,
   STATUS_TOO_MANY,
   STATUS_UNPROCESSABLE,
   authorName,
@@ -33,9 +36,13 @@ import {
   inksOf,
   insertQuote,
   isUnread,
+  inkNamed,
   letterLabel,
+  letterNamed,
+  letterPath,
   lettersBeside,
   longDateOf,
+  nameRefusal,
   newestFirst,
   timeBetween,
 } from './letters-view';
@@ -49,8 +56,6 @@ const SEALING_MS = 1100;
 /** Room above a selection for the Quote button, and the button's half width, in px. */
 const PILL_RISE = 52;
 const PILL_HALF = 120;
-/** The thread scrolls to its newest letter only when there are more than this many. */
-const SCROLL_AFTER = 3;
 
 const MESSAGE_NOT_FOUND = 'No letters with this person.';
 const MESSAGE_UNREACHABLE = "Couldn't reach the server.";
@@ -61,15 +66,24 @@ const MESSAGE_EMPTY = 'Write something before sealing it.';
 /** The send refusal as words: a quote that is not in the letter it cites names that letter. */
 async function sendFailure(response: Response): Promise<string> {
   if (response.status === STATUS_TOO_MANY) return MESSAGE_TOO_MANY;
-  if (response.status !== STATUS_UNPROCESSABLE) return MESSAGE_SAVE_FAILED;
+  if (response.status !== STATUS_UNPROCESSABLE && response.status !== STATUS_CONFLICT) return MESSAGE_SAVE_FAILED;
   try {
-    const body = (await response.json()) as { error?: string; number?: number };
+    const body = (await response.json()) as { error?: string; name?: string };
     if (body.error === 'empty-letter') return MESSAGE_EMPTY;
-    if (body.error === 'bad-quote') return `A quote doesn't match letter ${body.number ?? ''} word for word.`;
+    if (body.error === 'name-taken') return NAME_TAKEN;
+    if (body.error !== undefined && body.error in NAME_MESSAGES) return NAME_MESSAGES[body.error as LetterNameProblem];
+    if (body.error === 'bad-quote') {
+      return `A quote doesn't match a letter named “${body.name ?? ''}” word for word, or no letter has that name.`;
+    }
   } catch {
     // fall through
   }
   return MESSAGE_SAVE_FAILED;
+}
+
+/** True when a box lies entirely inside the viewport's height (a box taller than the screen never does). */
+export function isWhollyVisible(box: Pick<DOMRect, 'top' | 'bottom'>, viewportHeight: number): boolean {
+  return box.top >= 0 && box.bottom <= viewportHeight;
 }
 
 function timeOf(date: Date): string {
@@ -108,8 +122,9 @@ export class LetterThreadComponent implements OnInit {
   readonly person = toSignal(this.route.paramMap.pipe(map((params) => params.get('person') ?? '')), {
     initialValue: this.route.snapshot.paramMap.get('person') ?? '',
   });
-  readonly number = toSignal(this.route.paramMap.pipe(map((params) => Number(params.get('number') ?? '0'))), {
-    initialValue: Number(this.route.snapshot.paramMap.get('number') ?? '0'),
+  /** The open letter's name as the link gives it; '' on the thread. */
+  readonly name = toSignal(this.route.paramMap.pipe(map((params) => params.get('name') ?? '')), {
+    initialValue: this.route.snapshot.paramMap.get('name') ?? '',
   });
 
   readonly thread = signal<ThreadResponse | null>(null);
@@ -134,24 +149,25 @@ export class LetterThreadComponent implements OnInit {
   readonly sent = computed(() => newestFirst(this.thread()?.letters ?? []));
   readonly chronological = computed(() => [...this.sent()].reverse());
   readonly drafts = computed(() => draftsOf(this.thread()?.letters ?? []));
-  /** The open letter: the sent one numbered in the URL; null shows the thread. */
-  readonly open = computed(() => this.sent().find((letter) => letter.number === this.number()) ?? null);
+  /** The open letter: the sent one the link names; null shows the thread. */
+  readonly open = computed(() => (this.name() === '' ? null : letterNamed(this.sent(), this.name())));
   private readonly openId = computed(() => this.open()?.id ?? null);
-  readonly beside = computed(() => lettersBeside(this.thread()?.letters ?? [], this.number()));
+  readonly beside = computed(() => lettersBeside(this.thread()?.letters ?? [], this.open()));
+  /** The pair's two inks as they write now (the composer's, and either person's unsent hand). */
   readonly inks = computed(() => {
     const thread = this.thread();
-    return inksOf(thread?.me.handle ?? '', thread?.with.handle ?? '');
+    return inksOf(thread?.me ?? { handle: '', ink: null }, thread?.with ?? { handle: '', ink: null });
   });
-  /** Each sent letter by number: who wrote it ("You" or their name) and in which ink, for quotes of it. */
+  /** Each sent letter by name: who wrote it ("You" or their name), its ink and its link, for quotes of it. */
   readonly sources = computed(() => {
-    const sources = new Map<number, QuoteSource>();
+    const sources = new Map<string, QuoteSource>();
     const thread = this.thread();
     if (thread === null) return sources;
-    const { me, other } = this.inks();
     for (const letter of this.sent()) {
-      if (letter.number === null) continue;
-      const isMine = letter.author === thread.me.handle;
-      sources.set(letter.number, { name: isMine ? 'You' : thread.with.displayName, color: isMine ? me.color : other.color });
+      const path = letterPath(letter);
+      if (path === '') continue;
+      const writer = letter.author === thread.me.handle ? 'You' : thread.with.displayName;
+      sources.set(path, { writer, color: this.inkOf(letter), title: letterLabel(letter), path });
     }
     return sources;
   });
@@ -174,6 +190,7 @@ export class LetterThreadComponent implements OnInit {
 
   readonly today = longDateOf(new Date().toISOString());
   readonly letterLabel = letterLabel;
+  readonly letterPath = letterPath;
   readonly dateOf = dateOf;
   readonly longDateOf = longDateOf;
   readonly excerptOf = excerptOf;
@@ -222,8 +239,9 @@ export class LetterThreadComponent implements OnInit {
     return me !== undefined && isUnread(letter, me);
   }
 
-  /** The ink a letter is written in: its author's. */
+  /** The ink a letter is written in: the one it was sealed in, else its author's ink in this pair. */
   inkOf(letter: Letter): string {
+    if (letter.ink !== null) return inkNamed(letter.ink).color;
     return this.isMine(letter) ? this.inks().me.color : this.inks().other.color;
   }
 
@@ -286,8 +304,8 @@ export class LetterThreadComponent implements OnInit {
   quoteSelection(): void {
     const letter = this.open();
     const text = this.selection().trim();
-    if (letter === null || letter.number === null || text === '') return;
-    const quote = quoteMarkup(letter.number, text);
+    if (letter === null || text === '') return;
+    const quote = quoteMarkup(letter.title, text);
     const textarea = this.bodyField();
     const current = this.composer() ?? { id: null, title: '', body: '' };
     const caret = textarea?.selectionStart ?? current.body.length;
@@ -311,16 +329,24 @@ export class LetterThreadComponent implements OnInit {
     return this.keep(draft);
   }
 
-  /** The first press of Seal & send asks; sending happens on the answer. */
+  /** The first press of Seal & send asks; sending happens on the answer. A missing or used name is caught here first. */
   askToSeal(): void {
     const draft = this.composer();
     if (draft === null) return;
-    if (draft.body.trim() === '') {
-      this.error.set(MESSAGE_EMPTY);
+    const refusal = this.sealRefusal(draft);
+    if (refusal !== null) {
+      this.error.set(refusal);
       return;
     }
     this.error.set('');
     this.confirming.set('seal');
+  }
+
+  /** Why this draft can't be sealed yet, in words (its name, then its body); null when it can. */
+  private sealRefusal(draft: Composer): string | null {
+    const name = nameRefusal(draft.title, this.thread()?.letters ?? []);
+    if (name !== null) return name;
+    return draft.body.trim() === '' ? MESSAGE_EMPTY : null;
   }
 
   async send(): Promise<void> {
@@ -332,8 +358,10 @@ export class LetterThreadComponent implements OnInit {
       await this.saving;
       const draft = this.composer();
       if (draft === null) return;
-      if (draft.body.trim() === '') {
-        this.error.set(MESSAGE_EMPTY);
+      const refusal = this.sealRefusal(draft);
+      if (refusal !== null) {
+        this.confirming.set(null);
+        this.error.set(refusal);
         return;
       }
       const saved = await this.keep(draft);
@@ -357,7 +385,7 @@ export class LetterThreadComponent implements OnInit {
       }
       this.replace(sent);
       this.closeComposer();
-      void this.router.navigate(['/letter', this.person(), sent.number], { replaceUrl: false });
+      void this.router.navigate(['/letter', this.person(), letterPath(sent)], { replaceUrl: false });
     } catch {
       this.error.set(MESSAGE_UNREACHABLE);
     } finally {
@@ -398,7 +426,7 @@ export class LetterThreadComponent implements OnInit {
   turnPage(direction: 'previous' | 'next'): void {
     const target = this.beside()[direction];
     if (target === null) return;
-    void this.router.navigate(['/letter', this.person(), target.number]);
+    void this.router.navigate(['/letter', this.person(), letterPath(target)]);
     window.scrollTo({ top: 0 });
   }
 
@@ -479,16 +507,18 @@ export class LetterThreadComponent implements OnInit {
     }
   }
 
-  /** On the thread, brings the first unread letter (or the newest) into view: the thread reads oldest first. */
+  /**
+   * On the thread, brings the first unread letter (or the newest) into view: the thread reads oldest
+   * first. It moves only when that letter isn't already wholly on screen, however many letters there are.
+   */
   private showNewest(): void {
-    if (this.open() !== null || this.sent().length <= SCROLL_AFTER) return;
+    if (this.open() !== null) return;
     afterNextRender(
       () => {
         const host = this.host.nativeElement;
         const target = host.querySelector('.slip--sealed') ?? [...host.querySelectorAll('.slip')].at(-1);
-        if (target instanceof HTMLElement && typeof target.scrollIntoView === 'function') {
-          target.scrollIntoView({ block: 'center' });
-        }
+        if (!(target instanceof HTMLElement) || typeof target.scrollIntoView !== 'function') return;
+        if (!isWhollyVisible(target.getBoundingClientRect(), window.innerHeight)) target.scrollIntoView({ block: 'center' });
       },
       { injector: this.injector },
     );

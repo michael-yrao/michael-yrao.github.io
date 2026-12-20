@@ -10,7 +10,7 @@ const FUTURE = '2999-01-01T00:00:00.000Z';
 const SESSION: LettersSessionResponse = {
   token: 'letters-token',
   expiresAt: FUTURE,
-  me: { handle: 'alice', displayName: 'Alice' },
+  me: { handle: 'alice', displayName: 'Alice', ink: 'forest' },
   canInvite: false,
 };
 
@@ -36,6 +36,9 @@ describe('parseStoredSession', () => {
     expect(parseStoredSession({ ...SESSION, expiresAt: '2000-01-01T00:00:00Z' })).toBeNull();
     expect(parseStoredSession({ ...SESSION, token: '' })).toBeNull();
     expect(parseStoredSession({ ...SESSION, me: { handle: 'x' } })).toBeNull();
+    // Stored before inks existed, or an ink the site no longer has: read as not chosen.
+    expect(parseStoredSession({ ...SESSION, me: { handle: 'a', displayName: 'A' } })?.me.ink).toBeNull();
+    expect(parseStoredSession({ ...SESSION, me: { handle: 'a', displayName: 'A', ink: 'glitter' } })?.me.ink).toBeNull();
     expect(parseStoredSession('nope')).toBeNull();
   });
 });
@@ -103,5 +106,24 @@ describe('LettersSessionService', () => {
     expect((init?.headers as Record<string, string>)['Authorization']).toBe('Bearer letters-token');
     expect(service.session()).toBeNull();
     expect(localStorage.getItem(LETTERS_SESSION_KEY)).toBeNull();
+  });
+
+  it('changes the ink and keeps the answer in the stored session; a refusal changes nothing', async () => {
+    localStorage.setItem(LETTERS_SESSION_KEY, JSON.stringify(SESSION));
+    const fetchMock = vi.fn<typeof fetch>(async (_url, init) =>
+      init?.method === 'PUT'
+        ? reply({ me: { ...SESSION.me, ink: JSON.parse(String(init.body)).ink }, canInvite: false })
+        : reply({ me: { ...SESSION.me, ink: 'teal' }, canInvite: false }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const service = setup();
+    expect(await service.setInk('plum')).toBe(true);
+    expect(service.me()?.ink).toBe('plum');
+    expect(JSON.parse(localStorage.getItem(LETTERS_SESSION_KEY)!).me.ink).toBe('plum');
+    await service.refreshMe();
+    expect(service.me()?.ink).toBe('teal');
+    fetchMock.mockImplementation(async () => reply({ error: 'invalid-ink' }, 400));
+    expect(await service.setInk('plum')).toBe(false);
+    expect(service.me()?.ink).toBe('teal');
   });
 });

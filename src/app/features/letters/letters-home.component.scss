@@ -265,7 +265,7 @@
 
   &__name {
     padding: 0 0.2em;
-    color: var(--ink-them);
+    color: var(--address, var(--ink-them));
     font-family: var(--hand);
     font-size: 2.3rem;
     line-height: 1;
@@ -281,7 +281,7 @@
   }
 
   &__waiting {
-    color: var(--ink-them);
+    color: var(--address, var(--ink-them));
     font-weight: 600;
   }
 }

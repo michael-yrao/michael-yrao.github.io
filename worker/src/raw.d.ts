@@ -4,3 +4,8 @@ declare module '*?raw' {
   const contents: string;
   export default contents;
 }
+
+// Vite's `import.meta.glob`, used by the D1 fake to apply every migration in order.
+interface ImportMeta {
+  glob<T = unknown>(pattern: string, options: { query?: string; import?: string; eager: true }): Record<string, T>;
+}
