@@ -158,6 +158,68 @@ Secrets, set in `worker/` with `npx wrangler secret put <name>`:
 
 For local dev, put `DIARY_PASSWORD` and a throwaway `DIARY_BACKUP_KEY` in `worker/.dev.vars`, which git ignores. With no token, the backup logs and skips.
 
+## Letters
+
+`src/letters/` serves private two-person letters: `/letter` on the site. Each pair of accounts is a
+correspondence; both people read every sent letter in it, and nobody else can. Letters live in the
+D1 database bound as `LETTERS` (`migrations/` holds its schema), never in this repo or in KV.
+
+**Who is who.** An account is a handle (the URL segment, `/letter/<handle>`), a display name and
+either a GitHub login or one or more passkeys. `OWNER_LOGIN`'s account is made on its first GitHub
+sign-in; everyone else joins through an invite link and saves a passkey. Sign-in returns a letters
+session: a random bearer token whose SHA-256 hash is a row in `sessions` (30 days; sign-out deletes
+it). The site keeps it in localStorage, because the site and the Worker are cross-site and Safari
+drops third-party cookies.
+
+| Route | Who | Does |
+|---|---|---|
+| `POST /letters/session/github` | a GitHub token | A letters session for the GitHub account; a new account only for `OWNER_LOGIN`, or anyone once invites are open. |
+| `POST /letters/passkey/options`, `POST /letters/passkey/verify` | anyone | Passkey sign-in (discoverable credential, user verification required). The challenge is single use and lasts 5 minutes. |
+| `POST /letters/invites` | a session | An invite link token, shown once (only its hash is stored), single use, 7 days. `new-account` and `correspond` need the owner while `LETTERS_OPEN_INVITES` is `"false"`; `add-device` works for your own account, or for anyone's when you are the owner (account recovery). |
+| `GET /letters/invite/<token>`, `POST …/register-options`, `POST …/redeem` | the link | Preview, then save a passkey (new account or new device) or, signed in, accept a `correspond` invite. |
+| `GET /letters/me`, `POST /letters/session/signout[?all=1]` | a session | Who you are; sign out here or everywhere. |
+| `GET /letters/correspondences` | a session | Your pairs, with letter and unread counts. |
+| `GET /letters/with/<handle>` | a member of the pair | The pair's sent letters plus your own drafts. |
+| `POST /letters/with/<handle>/drafts`, `PUT` or `DELETE /letters/drafts/<id>` | the draft's author | Write, edit or discard a draft. |
+| `POST /letters/drafts/<id>/send` | the draft's author | Checks the quotes, takes the pair's next number and sends. A sent letter never changes. |
+| `POST /letters/letters/<id>/read` | the recipient | Marks the letter read. |
+
+A letter or pair you are not part of answers **404, never 403**, so a stranger cannot learn that it
+exists. Auth routes allow 10 tries a minute per IP (`LETTERS_AUTH`), writes 30 (`LETTERS_WRITES`); a
+missing binding fails closed with 503.
+
+**Quotes.** A paragraph whose every line starts with `>` is a quote, and `> [n]` cites letter n of
+the pair. On send, each cited quote must be a passage of letter n, compared as rendered (markers,
+emphasis and line breaks aside), or the send is refused with `422 bad-quote`. Because sent letters
+never change, a quote stays true.
+
+**At rest.** Each letter's title and body are sealed together with AES-256-GCM under `LETTERS_KEY`;
+D1 holds only ciphertext. The Worker can decrypt, so the operator could too: this protects against a
+leaked database or backup, not against the operator.
+
+Setup, once:
+
+1. `npx wrangler d1 create po-letters`, then put its id in `database_id` in **both** `wrangler.toml` and `wrangler.coach.toml`.
+2. Secrets (`npx wrangler secret put <name>`): `LETTERS_KEY` and `LETTERS_BACKUP_KEY`, each 32 random bytes in base64 (`openssl rand -base64 32`), kept in a password manager (lose `LETTERS_KEY` and no letter can be read); `LETTERS_BACKUP_TOKEN`, a fine-grained GitHub token with Contents read/write on the backup repo only (not the diary's token).
+3. Create the private repo named by `LETTERS_BACKUP_REPO`, with a first commit on `main`.
+
+`worker.yml` runs `wrangler d1 migrations apply LETTERS --remote` before every deploy, so a new
+migration file ships with the code that needs it.
+
+**Backup.** After each send, and from the daily cron, `backupLetters` snapshots the accounts,
+passkeys, pairs and letters (sessions, invites and challenges are left out), with letters still
+sealed, encrypts the snapshot under `LETTERS_BACKUP_KEY` and commits `letters.enc` to
+`LETTERS_BACKUP_REPO` when it changed (the last hash is `letters:backup` in KV). Reading a letter from
+a backup needs both keys.
+
+**Restore.** Download `letters.enc`, then from `worker/`:
+
+- `LETTERS_BACKUP_KEY=… node scripts/letters-restore.mjs letters.enc --list` prints row counts and each letter's pair, number and status (with `LETTERS_KEY=…` too, its title).
+- `… --out snapshot.json` writes the snapshot; `… --sql restore.sql` writes INSERTs for an empty database, loaded with `npx wrangler d1 execute LETTERS --remote --file restore.sql`.
+
+For local dev: `npx wrangler d1 migrations apply LETTERS --local`, and a throwaway `LETTERS_KEY` in
+`worker/.dev.vars`. Passkeys work on `http://localhost:4200` (the relying party is the page's own host).
+
 ## Source list
 
 `src/sources.ts` is the one curated list of feeds; the Angular app never duplicates it — it

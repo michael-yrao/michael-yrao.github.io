@@ -176,6 +176,20 @@ The Achievements card was removed 2026-10-26 — the contract still emits `badge
 it. The Trophy case card was removed Sep 26, 2026 — the contract still emits `trophyCase`; the site
 ignores it.
 
+## Letters
+
+`/letter` (site: `src/app/features/letters/`; Worker: `worker/src/letters/`, setup and routes in
+`worker/README.md` "Letters") is private two-person correspondence: invite link + passkey for
+correspondents, GitHub for a GitHub account, D1 (`LETTERS` binding) as the store, letters sealed with
+AES-256-GCM at rest, an encrypted snapshot in a private backup repo. Rules that hold it together:
+
+- `worker/src/letters/contract.ts` is mirrored byte-for-byte in `src/app/features/letters/letters-contract.ts`; change both in the same edit (`npm run check:contract-mirror`).
+- The schema is `worker/migrations/NNNN_*.sql`. Never edit a migration that has shipped; add the next number. `worker.yml` applies migrations before each deploy, and the specs run every migration on node:sqlite (`worker/src/letters/testing/d1-fake.ts`), so a spec failure there is a real SQL failure.
+- A sent letter never changes, and that is what makes quotes honest: the Worker refuses a `> [n]` quote that isn't a passage of letter n. Don't add editing of sent letters without redesigning quotes.
+- A letter or pair the caller isn't in answers 404, never 403. Every letter query in `store.ts` is scoped to the caller's pairs; keep it that way.
+- `LETTERS_OPEN_INVITES` (wrangler vars) is the switch from owner-only invites to anyone inviting. It is `"false"` until the owner decides otherwise.
+- The site's markup parser is shared (`src/app/shared/markup/blocks.ts`); quotes are opt-in (`{ quotes: true }`), off for the diary.
+
 ## Lint & test
 
 `npm run lint` (ESLint via `@angular-eslint`) and `npx ng test --watch=false` (vitest) both must
