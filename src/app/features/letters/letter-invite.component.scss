@@ -93,3 +93,52 @@
     transform: translateY(30px) rotate(3deg);
   }
 }
+
+.field {
+  @include letters.field;
+}
+
+// Someone new: their own name and handle, then a passkey. Below it, the way in for someone who
+// already writes letters here, so an invite never makes them a second account.
+.newcomer {
+  margin-top: 1.75rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--desk-line);
+
+  &__title {
+    @include letters.small-caps;
+    margin: 0 0 0.5rem;
+    color: var(--ink-muted);
+    font-size: 0.85rem;
+    font-weight: 500;
+    text-align: center;
+  }
+
+  &__field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    margin-top: 0.85rem;
+    font-size: 0.95rem;
+  }
+
+  &__hint {
+    color: var(--ink-muted);
+  }
+}
+
+.returning {
+  margin-top: 2rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--desk-line);
+  text-align: center;
+
+  .card__actions {
+    margin-top: 0.5rem;
+  }
+}
+
+.card__problem {
+  margin: 1.25rem 0 0;
+  text-align: center;
+}

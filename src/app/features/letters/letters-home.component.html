@@ -135,28 +135,23 @@
     <section class="notecard" aria-label="Invites">
       @if (invite(); as draft) {
         @if (inviteUrl() === '') {
-          <form class="invite" (submit)="$event.preventDefault(); createInvite(name.value, handle.value)">
+          <form class="invite" (submit)="$event.preventDefault(); createInvite(name.value)">
             @switch (draft.kind) {
-              @case ('new-account') {
-                <h2 class="notecard__title">Invite someone to write</h2>
-                <p>They open your link once and save a passkey. From then on, the two of you can write to each other.</p>
-              }
               @case ('correspond') {
-                <h2 class="notecard__title">Write to someone who has letters</h2>
-                <p>For someone who already writes letters here, to start writing to each other.</p>
+                <h2 class="notecard__title">Invite someone to write</h2>
+                <p>
+                  They open your link once. Someone new chooses a name and saves a passkey; someone who already writes
+                  letters here accepts as themselves.
+                </p>
               }
               @case ('add-device') {
                 <h2 class="notecard__title">Add another device</h2>
                 <p>A link that saves a passkey on your other device, so your letters open there too.</p>
               }
             }
-            <label class="invite__field" [hidden]="draft.kind !== 'new-account'">
-              <span>Their name</span>
-              <input #name class="field" type="text" maxlength="80" autocomplete="off" placeholder="as you'd write it on the envelope" (input)="suggestHandle(name.value, handle)" />
-            </label>
-            <label class="invite__field" [hidden]="draft.kind !== 'new-account'">
-              <span>Their handle <em class="invite__hint">(your letters live at /letter/<em>handle</em>)</em></span>
-              <input #handle class="field" type="text" maxlength="32" autocomplete="off" [value]="draft.handle" (input)="handle.dataset['edited'] = 'true'" />
+            <label class="invite__field" [hidden]="draft.kind !== 'correspond'">
+              <span>Their name <em class="invite__hint">(optional: a suggestion they can change)</em></span>
+              <input #name class="field" type="text" maxlength="80" autocomplete="off" placeholder="as you'd write it on the envelope" />
             </label>
             <div class="notecard__actions">
               <button class="wax" type="submit" [disabled]="isBusy()">Make the link</button>
@@ -175,9 +170,7 @@
       } @else {
         <div class="notecard__actions notecard__actions--quiet">
           @if (letters.canInvite()) {
-            <button class="aside" type="button" (click)="openInvite('new-account')">Invite someone to write</button>
-            <span aria-hidden="true">·</span>
-            <button class="aside" type="button" (click)="openInvite('correspond')">someone who already has letters</button>
+            <button class="aside" type="button" (click)="openInvite('correspond')">Invite someone to write</button>
             <span aria-hidden="true">·</span>
           }
           <button class="aside" type="button" (click)="openInvite('add-device')">add another device</button>

@@ -8,13 +8,19 @@ import {
   LetterPerson,
   LettersMeResponse,
   LettersSessionResponse,
+  NewAccountProfile,
   PasskeyOptionsResponse,
   isLetterInk,
 } from './letters-contract';
 
 export const LETTERS_API_URL = `${WORKER_API_URL}letters/`;
 export const LETTERS_SESSION_KEY = 'po-letters-session';
+const STATUS_BAD_REQUEST = 400;
 const STATUS_UNAUTHORIZED = 401;
+const STATUS_CONFLICT = 409;
+
+/** Why an invite didn't make an account: the handle is someone else's, the name or handle won't do, or anything else. */
+export type InviteProblem = 'handle-taken' | 'invalid-profile' | 'failed';
 
 /** What the letters session keeps between visits: the bearer, its expiry and who it signs in. */
 export interface StoredLettersSession {
@@ -120,17 +126,33 @@ export class LettersSessionService {
     return true;
   }
 
-  /** Registers a passkey through an invite; the redeem answer, or null when it failed. */
-  async registerWithInvite(token: string): Promise<InviteRedeemResponse | null> {
-    const options = await this.post<PasskeyOptionsResponse>(`invite/${token}/register-options`, {});
-    if (options === null) return null;
+  /**
+   * Saves a passkey through an invite: for a "write with me" invite, on a new account under the
+   * name and handle chosen (`profile`); for an add-device invite, on that account.
+   */
+  async registerWithInvite(token: string, profile: NewAccountProfile | null = null): Promise<InviteRedeemResponse | InviteProblem> {
+    let options: PasskeyOptionsResponse;
+    try {
+      const response = await fetch(`${LETTERS_API_URL}invite/${token}/register-options`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(profile ?? {}),
+      });
+      if (response.status === STATUS_CONFLICT) return 'handle-taken';
+      if (response.status === STATUS_BAD_REQUEST) return 'invalid-profile';
+      if (!response.ok) return 'failed';
+      options = (await response.json()) as PasskeyOptionsResponse;
+    } catch {
+      return 'failed';
+    }
     const response = await this.ceremony((browser) => browser.startRegistration({ optionsJSON: options.options as never }));
-    if (response === null) return null;
+    if (response === null) return 'failed';
     const redeemed = await this.post<InviteRedeemResponse>(`invite/${token}/redeem`, {
       challengeId: options.challengeId,
       response,
     });
-    if (redeemed?.session) this.store(redeemed.session);
+    if (redeemed === null) return 'failed';
+    if (redeemed.session) this.store(redeemed.session);
     return redeemed;
   }
 

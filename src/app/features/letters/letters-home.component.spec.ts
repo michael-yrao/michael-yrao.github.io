@@ -6,7 +6,8 @@ import { vi } from 'vitest';
 import { AuthService } from '../../core/auth/auth.service';
 import { CorrespondencesResponse } from './letters-contract';
 import { LETTERS_SESSION_KEY } from './letters-session.service';
-import { LettersHomeComponent, handleFromName, stackOf, waitingLine } from './letters-home.component';
+import { LettersHomeComponent, stackOf, waitingLine } from './letters-home.component';
+import { handleFromName } from './letters-view';
 
 const LIST: CorrespondencesResponse = {
   correspondences: [
@@ -92,9 +93,12 @@ describe('LettersHomeComponent', () => {
     expect(envelope.querySelector('.envelope__seal')?.textContent?.trim()).toBe('A');
 
     const component = fixture.componentInstance;
-    component.openInvite('new-account');
-    await component.createInvite('Carol', 'carol');
+    component.openInvite('correspond');
+    await component.createInvite(' Carol ');
     expect(component.inviteUrl()).toMatch(/\/letter\/invite\/a{64}$/);
+    // One kind of invite: the name is only a suggestion, and no handle is chosen for them.
+    const made = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('invites'));
+    expect(JSON.parse(String(made?.[1]?.body))).toEqual({ kind: 'correspond', displayName: 'Carol', handle: '' });
   });
 
   it('puts a person in the envelope I choose for them, and puts it back when the Worker refuses', async () => {

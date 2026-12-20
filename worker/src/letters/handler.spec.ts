@@ -557,8 +557,8 @@ describe('letters: invites and passkeys', () => {
     return ((await response.json()) as InviteCreateResponse).token;
   }
 
-  async function register(state: Setup, token: string, credentialId: string): Promise<Response> {
-    const optionsResponse = await state.call('POST', `invite/${token}/register-options`);
+  async function register(state: Setup, token: string, credentialId: string, profile?: unknown): Promise<Response> {
+    const optionsResponse = await state.call('POST', `invite/${token}/register-options`, profile === undefined ? {} : { body: profile });
     if (optionsResponse.status !== 200) return optionsResponse;
     const options = (await optionsResponse.json()) as PasskeyOptionsResponse;
     // The fake answers with whatever challenge the Worker stored for this ceremony.
@@ -568,56 +568,108 @@ describe('letters: invites and passkeys', () => {
     });
   }
 
-  it('lets the owner invite a new person, who registers a passkey and lands in a pair with the owner', async () => {
+  it('lets someone new open a "write with me" invite, choose their own name and handle, and land in a pair', async () => {
     const state = setup();
     await signIn(state, ME);
-    const token = await inviteToken(state, ME, { kind: 'new-account', displayName: 'Carol', handle: 'carol' });
+    const token = await inviteToken(state, ME, { kind: 'correspond', displayName: 'Carol' });
     expect(state.db.rowsOf('invites').some((row) => row['token_hash'] === token)).toBe(false);
 
     const preview = (await (await state.call('GET', `invite/${token}`)).json()) as InvitePreviewResponse;
-    expect(preview).toMatchObject({ kind: 'new-account', from: { handle: 'michael' }, handle: 'carol' });
+    expect(preview).toMatchObject({ kind: 'correspond', from: { handle: 'michael' }, displayName: 'Carol', handle: '' });
 
-    const redeemed = (await (await register(state, token, 'cred-carol')).json()) as InviteRedeemResponse;
+    // The suggested name is only a suggestion: the newcomer picks their own.
+    const redeemed = (await (await register(state, token, 'cred-carol', { displayName: ' Caz ', handle: 'Caz-W' })).json()) as InviteRedeemResponse;
     expect(redeemed.with).toEqual({ handle: 'michael', displayName: 'Michael', ink: null });
     const session = redeemed.session as LettersSessionResponse;
-    expect(session.me).toEqual({ handle: 'carol', displayName: 'Carol', ink: null });
+    expect(session.me).toEqual({ handle: 'caz-w', displayName: 'Caz', ink: null });
     expect(session.canInvite).toBe(false);
     const list = (await (await state.call('GET', 'correspondences', { as: session.token })).json()) as CorrespondencesResponse;
     expect(list.correspondences.map((entry) => entry.with.handle)).toEqual(['michael']);
 
     // Single use.
     expect((await state.call('GET', `invite/${token}`)).status).toBe(404);
-    expect((await register(state, token, 'cred-again')).status).toBe(404);
+    expect((await register(state, token, 'cred-again', { displayName: 'Again', handle: 'again' })).status).toBe(404);
   });
 
-  it('refuses invites from a non-owner while invites are closed, and a taken handle', async () => {
+  it('asks someone new for a usable name and a free handle before any passkey is made', async () => {
+    const state = setup();
+    await signIn(state, ME, BOB);
+    const token = await inviteToken(state, ME, { kind: 'correspond' });
+    for (const profile of [undefined, { displayName: '', handle: 'dan' }, { displayName: 'Dan', handle: 'invite' }, { displayName: 'D\u0007n', handle: 'dan' }]) {
+      const response = await state.call('POST', `invite/${token}/register-options`, profile === undefined ? {} : { body: profile });
+      expect(response.status, JSON.stringify(profile)).toBe(400);
+    }
+    expect((await state.call('POST', `invite/${token}/register-options`, { body: { displayName: 'Bob two', handle: 'bob' } })).status).toBe(409);
+    expect(state.db.rowsOf('challenges')).toHaveLength(0);
+  });
+
+  it('binds the chosen name and handle to the passkey ceremony, so the redeem cannot swap them', async () => {
+    const state = setup();
+    await signIn(state, ME);
+    const token = await inviteToken(state, ME, { kind: 'correspond' });
+    const options = (await (await state.call('POST', `invite/${token}/register-options`, { body: { displayName: 'Dan', handle: 'dan' } })).json()) as PasskeyOptionsResponse;
+    const stored = state.db.rowsOf('challenges').find((row) => row['id'] === options.challengeId);
+    // The redeem body names no account at all: the handle comes from what the options were made for.
+    const redeemed = (await (
+      await state.call('POST', `invite/${token}/redeem`, {
+        body: { challengeId: options.challengeId, response: { ok: true, credentialId: 'cred-dan', challenge: stored?.['challenge'] }, handle: 'mallory' },
+      })
+    ).json()) as InviteRedeemResponse;
+    expect(redeemed.session?.me.handle).toBe('dan');
+    // A challenge made for one invite doesn't redeem another.
+    const other = await inviteToken(state, ME, { kind: 'correspond' });
+    const second = (await (await state.call('POST', `invite/${token}/register-options`, { body: { displayName: 'Eve', handle: 'eve' } }))).status;
+    expect(second).toBe(404);
+    const otherOptions = (await (await state.call('POST', `invite/${other}/register-options`, { body: { displayName: 'Eve', handle: 'eve' } })).json()) as PasskeyOptionsResponse;
+    const otherStored = state.db.rowsOf('challenges').find((row) => row['id'] === otherOptions.challengeId);
+    const third = await inviteToken(state, ME, { kind: 'correspond' });
+    const crossed = await state.call('POST', `invite/${third}/redeem`, {
+      body: { challengeId: otherOptions.challengeId, response: { ok: true, credentialId: 'cred-eve', challenge: otherStored?.['challenge'] } },
+    });
+    expect(crossed.status).toBe(401);
+  });
+
+  it('refuses invites from a non-owner while invites are closed, and a suggested name that will not do', async () => {
     const state = setup();
     await signIn(state, ME, ALICE);
-    expect((await createInvite(state, ALICE, { kind: 'new-account', displayName: 'Dan', handle: 'dan' })).status).toBe(403);
-    expect((await createInvite(state, ME, { kind: 'new-account', displayName: 'Bob 2', handle: 'bob' })).status).toBe(409);
-    expect((await createInvite(state, ME, { kind: 'new-account', displayName: 'X', handle: 'invite' })).status).toBe(400);
+    expect((await createInvite(state, ALICE, { kind: 'correspond', displayName: 'Dan' })).status).toBe(403);
+    expect((await createInvite(state, ME, { kind: 'correspond', displayName: 'x'.repeat(81) })).status).toBe(400);
+    expect((await createInvite(state, ME, { kind: 'new-account', displayName: 'Dan', handle: 'dan' })).status).toBe(400);
     const open = setup({ LETTERS_OPEN_INVITES: 'true' });
     await signIn(open, ALICE);
-    expect((await createInvite(open, ALICE, { kind: 'new-account', displayName: 'Dan', handle: 'dan' })).status).toBe(200);
+    expect((await createInvite(open, ALICE, { kind: 'correspond', displayName: 'Dan' })).status).toBe(200);
   });
 
   it('expires an invite after a week', async () => {
     const state = setup();
     await signIn(state, ME);
-    const token = await inviteToken(state, ME, { kind: 'new-account', displayName: 'Carol', handle: 'carol' });
+    const token = await inviteToken(state, ME, { kind: 'correspond', displayName: 'Carol' });
     state.at = NOW + 8 * MS_PER_DAY;
     expect((await state.call('GET', `invite/${token}`)).status).toBe(404);
   });
 
-  it('pairs a signed-in account through a correspond invite', async () => {
+  it('lets someone signed in accept as themselves, so the invite never makes them a second account', async () => {
     const state = setup();
     await signIn(state, ME, BOB);
-    const token = await inviteToken(state, ME, { kind: 'correspond' });
+    const token = await inviteToken(state, ME, { kind: 'correspond', displayName: 'Robert' });
+    const accounts = state.db.rowsOf('accounts').length;
     expect((await state.call('POST', `invite/${token}/redeem`)).status).toBe(401);
     expect((await state.call('POST', `invite/${token}/redeem`, { as: ME })).status).toBe(409);
     const redeemed = (await (await state.call('POST', `invite/${token}/redeem`, { as: BOB })).json()) as InviteRedeemResponse;
     expect(redeemed).toEqual({ session: null, with: { handle: 'michael', displayName: 'Michael', ink: null } });
     expect((await state.call('GET', 'with/michael', { as: BOB })).status).toBe(200);
+    expect(state.db.rowsOf('accounts')).toHaveLength(accounts);
+  });
+
+  it('uses up an invite between two people who already write, and opens their letters', async () => {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    const token = await inviteToken(state, ME, { kind: 'correspond' });
+    const redeemed = await state.call('POST', `invite/${token}/redeem`, { as: ALICE });
+    expect(redeemed.status).toBe(200);
+    expect(((await redeemed.json()) as InviteRedeemResponse).with?.handle).toBe('michael');
+    expect(state.db.rowsOf('correspondences')).toHaveLength(1);
+    expect((await state.call('GET', `invite/${token}`)).status).toBe(404);
   });
 
   it('adds a device to your own account, but not to someone else unless you are the owner', async () => {

@@ -3,30 +3,73 @@
     <section class="card" aria-label="Invite">
       <span class="seal card__seal" aria-hidden="true">{{ initialOf(invite.from.displayName) }}</span>
       @switch (invite.kind) {
-        @case ('new-account') {
+        @case ('correspond') {
           <p class="card__from">A note from {{ invite.from.displayName }}</p>
-          <h1 class="card__title">Dear {{ invite.displayName }}, write to me?</h1>
+          <h1 class="card__title">{{ invite.displayName === '' ? 'Write to each other?' : 'Dear ' + invite.displayName + ', write to me?' }}</h1>
           <p>
             {{ invite.from.displayName }} would like the two of you to write letters to each other. Only the two of you
             can read them, and a letter, once sent, stays exactly as it was written.
           </p>
-          <div class="card__ink">
-            <app-ink-picker
-              legend="Choose the ink you'll write in"
-              [value]="ink()"
-              [fallback]="pickedInk(invite.handle)"
-              [sample]="'Yours, ' + invite.displayName"
-              [disabled]="isBusy()"
-              (chosen)="ink.set($event)"
-            />
-          </div>
-          <p class="card__muted">
-            Save a passkey on this device (Face ID, a fingerprint or your device PIN). It is how you open your letters
-            from now on. There is no password.
-          </p>
-          <div class="card__actions">
-            <button class="wax" type="button" [disabled]="isBusy()" (click)="savePasskey()">Save a passkey and begin</button>
-          </div>
+          @if (letters.me(); as me) {
+            <!-- Signed in: accept as this account. No second account can come of it. -->
+            <p class="card__muted">You're signed in as {{ me.displayName }}.</p>
+            <div class="card__actions">
+              <button class="wax" type="button" [disabled]="isBusy()" (click)="accept()">Accept as {{ me.displayName }}</button>
+              <button class="aside" type="button" [disabled]="isBusy()" (click)="signOut()">Not {{ me.displayName }}? Sign out</button>
+            </div>
+          } @else {
+            <form class="newcomer" (submit)="$event.preventDefault(); savePasskey()">
+              <h2 class="newcomer__title">New here</h2>
+              <label class="newcomer__field">
+                <span>Your name <em class="newcomer__hint">(as {{ invite.from.displayName }} will see it)</em></span>
+                <input
+                  class="field"
+                  type="text"
+                  maxlength="80"
+                  autocomplete="name"
+                  [value]="name()"
+                  (input)="onName($any($event.target).value)"
+                />
+              </label>
+              <label class="newcomer__field">
+                <span>Your handle <em class="newcomer__hint">(your letters live at /letter/<em>{{ handle() || 'handle' }}</em>)</em></span>
+                <input
+                  class="field"
+                  type="text"
+                  maxlength="32"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  [value]="handle()"
+                  (input)="onHandle($any($event.target).value)"
+                />
+              </label>
+              <div class="card__ink">
+                <app-ink-picker
+                  legend="Choose the ink you'll write in"
+                  [value]="ink()"
+                  [fallback]="pickedInk(handle())"
+                  [sample]="'Yours, ' + (name().trim() || 'you')"
+                  [disabled]="isBusy()"
+                  (chosen)="ink.set($event)"
+                />
+              </div>
+              <p class="card__muted">
+                Save a passkey on this device (Face ID, a fingerprint or your device PIN). It is how you open your
+                letters from now on. There is no password.
+              </p>
+              <div class="card__actions">
+                <button class="wax" type="submit" [disabled]="isBusy()">Save a passkey and begin</button>
+              </div>
+            </form>
+            <div class="returning">
+              <h2 class="newcomer__title">Already write letters here?</h2>
+              <p class="card__muted">Open your letters, then accept as yourself.</p>
+              <div class="card__actions">
+                <button class="aside" type="button" [disabled]="isBusy()" (click)="passkeySignIn()">Open with your passkey</button>
+              </div>
+            </div>
+          }
         }
         @case ('add-device') {
           <p class="card__from">For {{ invite.handle }}</p>
@@ -36,23 +79,9 @@
             <button class="wax" type="button" [disabled]="isBusy()" (click)="savePasskey()">Save a passkey</button>
           </div>
         }
-        @case ('correspond') {
-          <p class="card__from">A note from {{ invite.from.displayName }}</p>
-          <h1 class="card__title">Write to each other?</h1>
-          <p>{{ invite.from.displayName }} would like the two of you to write letters to each other.</p>
-          @if (letters.me(); as me) {
-            <p class="card__muted">You're signed in as {{ me.displayName }}.</p>
-            <div class="card__actions">
-              <button class="wax" type="button" [disabled]="isBusy()" (click)="accept()">Accept</button>
-            </div>
-          } @else {
-            <p class="card__muted">Open your letters first.</p>
-            <div class="card__actions">
-              <button class="wax" type="button" [disabled]="isBusy()" (click)="passkeySignIn()">Open with your passkey</button>
-              <button class="aside" type="button" (click)="githubSignIn()">or sign in with GitHub</button>
-            </div>
-          }
-        }
+      }
+      @if (problem() !== '') {
+        <p class="error card__problem" role="alert">{{ problem() }}</p>
       }
     </section>
   } @else if (isLoading()) {

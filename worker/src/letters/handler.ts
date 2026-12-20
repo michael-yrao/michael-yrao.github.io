@@ -25,6 +25,7 @@ import {
   type LettersSessionResponse,
   type PasskeyOptionsResponse,
   type LetterInk,
+  type NewAccountProfile,
   type ThreadResponse,
 } from './contract';
 import { randomHex } from './encoding';
@@ -106,7 +107,9 @@ const RESERVED_HANDLES: ReadonlySet<string> = new Set(['invite', 'new', 'signin'
 const MAX_HANDLE_TRIES = 20;
 const CHALLENGE_SIGN_IN = 'sign-in';
 const CHALLENGE_INVITE = 'invite';
-const INVITE_KINDS: ReadonlySet<string> = new Set<InviteKind>(['new-account', 'add-device', 'correspond']);
+const INVITE_KINDS: ReadonlySet<string> = new Set<InviteKind>(['add-device', 'correspond']);
+/** Control characters have no place in a name shown on every envelope. */
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
 export interface LettersLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
@@ -362,15 +365,34 @@ interface InviteInput {
   readonly handle: string;
 }
 
+/** A name a person goes by: trimmed, 1 to MAX_NAME_CHARS characters, no control characters; else null. */
+function nameOf(value: unknown): string | null {
+  const name = typeof value === 'string' ? value.trim() : '';
+  return name === '' || name.length > MAX_NAME_CHARS || CONTROL_CHARACTERS.test(name) ? null : name;
+}
+
+/**
+ * A `correspond` invite may carry a name suggested for the person invited (they choose their own
+ * when they open it); an `add-device` invite names the account it adds a passkey to.
+ */
 function parseInviteInput(body: unknown): InviteInput | null {
   if (!isRecord(body)) return null;
   const { kind, displayName, handle } = body;
   if (typeof kind !== 'string' || !INVITE_KINDS.has(kind)) return null;
-  const name = typeof displayName === 'string' ? displayName.trim() : '';
-  const slug = typeof handle === 'string' ? handle.trim() : '';
-  if (kind === 'new-account' && (name === '' || name.length > MAX_NAME_CHARS || !isHandle(slug))) return null;
-  if (kind === 'add-device' && !isHandle(slug)) return null;
-  return { kind: kind as InviteKind, displayName: kind === 'new-account' ? name : '', handle: kind === 'correspond' ? '' : slug };
+  if (kind === 'add-device') {
+    const slug = typeof handle === 'string' ? handle.trim() : '';
+    return isHandle(slug) ? { kind, displayName: '', handle: slug } : null;
+  }
+  const suggested = typeof displayName === 'string' && displayName.trim() !== '' ? nameOf(displayName) : '';
+  return suggested === null ? null : { kind: 'correspond', displayName: suggested, handle: '' };
+}
+
+/** The name and handle someone new chose for their account, or null when either won't do. */
+function parseProfile(body: unknown): NewAccountProfile | null {
+  if (!isRecord(body)) return null;
+  const displayName = nameOf(body['displayName']);
+  const handle = typeof body['handle'] === 'string' ? body['handle'].trim().toLowerCase() : '';
+  return displayName === null || !isHandle(handle) ? null : { displayName, handle };
 }
 
 /** The account an add-device invite adds a passkey to: the caller's own, or anyone's when the caller is the owner. */
@@ -392,9 +414,6 @@ async function handleCreateInvite(call: Signed): Promise<Response> {
     if (target === null) return notFound(call.cors);
   } else if (!canInvite(call.env, call.me)) {
     return failure(HTTP_FORBIDDEN, 'invites-closed', call.cors);
-  }
-  if (input.kind === 'new-account' && (await accountByHandle(call.db, input.handle)) !== null) {
-    return failure(HTTP_CONFLICT, 'handle-taken', call.cors);
   }
 
   const token = randomHex(TOKEN_BYTES);
@@ -442,24 +461,57 @@ async function handleInvitePreview(call: Call, token: string): Promise<Response>
   return json(response, call.cors);
 }
 
-/** The account a passkey invite registers for: a new one (not yet stored) or the add-device target. */
-async function inviteAccount(call: Call, invite: InviteRow): Promise<{ account: AccountRow; isNew: boolean } | null> {
+/**
+ * The account a passkey invite registers for: the add-device target, or for a `correspond` invite a
+ * new account (not yet stored) under the name and handle its newcomer chose.
+ */
+async function inviteAccount(
+  call: Call,
+  invite: InviteRow,
+  profile: NewAccountProfile | null,
+): Promise<{ account: AccountRow; isNew: boolean } | null> {
   if (invite.kind === 'add-device') {
     const account = invite.target_account === null ? null : await accountById(call.db, invite.target_account);
     return account === null ? null : { account, isNew: false };
   }
-  if (invite.kind !== 'new-account') return null;
+  if (invite.kind !== 'correspond' || profile === null) return null;
   // The id is derived from the invite so the options and the redeem agree on it without storing a row.
   const id = (await sha256Hex(`account:${invite.token_hash}`)).slice(0, 32);
-  return { account: { id, handle: invite.handle, display_name: invite.display_name, github_login: null, ink: null }, isNew: true };
+  return { account: { id, handle: profile.handle, display_name: profile.displayName, github_login: null, ink: null }, isNew: true };
+}
+
+/**
+ * What a registration challenge is bound to: the invite, and for a new account the name and handle
+ * chosen with it, so the redeem can't swap them for others the options never saw.
+ */
+function inviteSubject(tokenHash: string, profile: NewAccountProfile | null): string {
+  return profile === null ? tokenHash : JSON.stringify({ invite: tokenHash, ...profile });
+}
+
+function subjectProfile(subject: string | null, tokenHash: string): { matches: boolean; profile: NewAccountProfile | null } {
+  if (subject === tokenHash) return { matches: true, profile: null };
+  try {
+    const parsed: unknown = JSON.parse(subject ?? '');
+    const profile = parseProfile(parsed);
+    return { matches: isRecord(parsed) && parsed['invite'] === tokenHash && profile !== null, profile };
+  } catch {
+    return { matches: false, profile: null };
+  }
 }
 
 async function handleInviteRegisterOptions(call: Call, token: string): Promise<Response> {
   const refusal = await limit(call, call.env.LETTERS_AUTH);
   if (refusal !== null) return refusal;
   const opened = await openedInvite(call, token);
-  const target = opened === null ? null : await inviteAccount(call, opened.invite);
-  if (opened === null || target === null) return notFound(call.cors);
+  if (opened === null) return notFound(call.cors);
+  // A `correspond` invite makes a new account here, under the name and handle its newcomer chose.
+  const profile = opened.invite.kind === 'correspond' ? parseProfile(await parseJson(call.request)) : null;
+  if (opened.invite.kind === 'correspond' && profile === null) return failure(HTTP_BAD_REQUEST, 'invalid-profile', call.cors);
+  if (profile !== null && (await accountByHandle(call.db, profile.handle)) !== null) {
+    return failure(HTTP_CONFLICT, 'handle-taken', call.cors);
+  }
+  const target = await inviteAccount(call, opened.invite, profile);
+  if (target === null) return notFound(call.cors);
 
   const existing = target.isNew ? [] : (await passkeysOf(call.db, target.account.id)).map((row) => row.credential_id);
   const ceremony = await call.deps.passkeys.registrationOptions(
@@ -467,18 +519,23 @@ async function handleInviteRegisterOptions(call: Call, token: string): Promise<R
     { id: target.account.id, name: target.account.handle, displayName: target.account.display_name },
     existing,
   );
-  const challengeId = await newChallenge(call, ceremony.challenge, CHALLENGE_INVITE, opened.invite.token_hash);
+  const challengeId = await newChallenge(call, ceremony.challenge, CHALLENGE_INVITE, inviteSubject(opened.invite.token_hash, profile));
   const response: PasskeyOptionsResponse = { challengeId, options: ceremony.options };
   return json(response, call.cors);
 }
 
-/** A `correspond` invite: the signed-in redeemer and the inviter become a pair. */
+/**
+ * A `correspond` invite opened by someone signed in: they accept as themselves, so it never makes a
+ * second account. Two people who already write to each other just use it up and go to their letters.
+ */
 async function redeemCorrespond(call: Call, opened: OpenedInvite): Promise<Response> {
   const me = await sessionOf(call);
   if (me === null) return failure(HTTP_UNAUTHORIZED, 'signed-out', call.cors);
   if (me.id === opened.from.id) return failure(HTTP_CONFLICT, 'own-invite', call.cors);
   if (!(await claimInvite(call.db, opened.invite.token_hash, call.nowIso))) return notFound(call.cors);
-  await insertPairStatement(call.db, crypto.randomUUID(), me.id, opened.from.id, call.nowIso).run();
+  if ((await pairWith(call.db, me.id, opened.from.handle)) === null) {
+    await insertPairStatement(call.db, crypto.randomUUID(), me.id, opened.from.id, call.nowIso).run();
+  }
   const response: InviteRedeemResponse = { session: null, with: personOf(opened.from) };
   return json(response, call.cors);
 }
@@ -486,8 +543,9 @@ async function redeemCorrespond(call: Call, opened: OpenedInvite): Promise<Respo
 async function redeemWithPasskey(call: Call, opened: OpenedInvite, answer: CeremonyAnswer): Promise<Response> {
   const { invite, from } = opened;
   const challenge = await takeChallenge(call.db, answer.challengeId, CHALLENGE_INVITE, call.nowIso);
-  const target = await inviteAccount(call, invite);
-  if (challenge === null || challenge.subject !== invite.token_hash || target === null) {
+  const bound = subjectProfile(challenge?.subject ?? null, invite.token_hash);
+  const target = bound.matches ? await inviteAccount(call, invite, bound.profile) : null;
+  if (challenge === null || target === null) {
     return failure(HTTP_UNAUTHORIZED, 'passkey-rejected', call.cors);
   }
   if (target.isNew && (await accountByHandle(call.db, target.account.handle)) !== null) {
@@ -530,8 +588,10 @@ async function handleInviteRedeem(call: Call, token: string): Promise<Response> 
   if (refusal !== null) return refusal;
   const opened = await openedInvite(call, token);
   if (opened === null) return notFound(call.cors);
-  if (opened.invite.kind === 'correspond') return redeemCorrespond(call, opened);
-  const answer = parseCeremonyAnswer(await parseJson(call.request));
+  const body = await parseJson(call.request);
+  // Signed in, a `correspond` invite is accepted with no ceremony; signed out, it carries a new passkey.
+  if (opened.invite.kind === 'correspond' && !(isRecord(body) && 'challengeId' in body)) return redeemCorrespond(call, opened);
+  const answer = parseCeremonyAnswer(body);
   if (answer === null) return failure(HTTP_BAD_REQUEST, 'invalid-request', call.cors);
   return redeemWithPasskey(call, opened, answer);
 }

@@ -58,7 +58,8 @@ export interface ChallengeRow {
 
 export interface InviteRow {
   readonly token_hash: string;
-  readonly kind: 'new-account' | 'add-device' | 'correspond';
+  // The schema also allows 'new-account', a kind no longer made: a 'correspond' invite now makes new accounts.
+  readonly kind: 'add-device' | 'correspond';
   readonly created_by: string;
   readonly display_name: string;
   readonly handle: string;

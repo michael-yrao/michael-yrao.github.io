@@ -122,11 +122,19 @@ export interface DraftInput { title: string; body: string }
 /** The writer's IANA time zone when they seal it; the Worker dates the letter by its own clock in that zone. */
 export interface SendRequest { timeZone: string }
 export interface LetterResponse { letter: Letter }
-export type InviteKind = 'new-account' | 'add-device' | 'correspond';
+/**
+ * `correspond` ("write with me") pairs whoever opens it with the inviter: someone signed in accepts
+ * as themselves, someone new makes their account on the spot. `add-device` adds a passkey to one account.
+ */
+export type InviteKind = 'add-device' | 'correspond';
+/** `displayName` is a name suggested for the person invited (they may change it); `handle` names the account of an `add-device` invite. */
 export interface InviteCreateRequest { kind: InviteKind; displayName: string; handle: string }
 export interface InviteCreateResponse { token: string; expiresAt: string }
 export interface InvitePreviewResponse { kind: InviteKind; from: LetterPerson; displayName: string; handle: string; expiresAt: string }
 export interface PasskeyOptionsResponse { challengeId: string; options: Record<string, unknown> }
 export interface PasskeyVerifyRequest { challengeId: string; response: Record<string, unknown> }
+/** The name and handle someone new chooses for the account a `correspond` invite makes. */
+export interface NewAccountProfile { displayName: string; handle: string }
+/** Signed in: no body, and the caller accepts as themselves. Signed out: the passkey made from register-options. */
 export interface InviteRedeemRequest { challengeId?: string; response?: Record<string, unknown> }
 export interface InviteRedeemResponse { session: LettersSessionResponse | null; with: LetterPerson | null }

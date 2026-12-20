@@ -293,3 +293,19 @@ export function greetingFor(date: Date): string {
 export function initialOf(name: string): string {
   return (name.trim()[0] ?? '·').toUpperCase();
 }
+
+/** A handle from a name: lowercase words joined by dashes, as the Worker expects. */
+export function handleFromName(name: string): string {
+  return name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+}
+
+/** A handle as the Worker takes one: 2 to 32 lowercase letters and digits, single dashes between. */
+export function isHandleShaped(handle: string): boolean {
+  return handle.length >= 2 && handle.length <= 32 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(handle);
+}

@@ -16,7 +16,6 @@ import { LettersDeskComponent } from './letters-desk.component';
 import { LettersSessionService } from './letters-session.service';
 import {
   Ink,
-  STATUS_CONFLICT,
   STATUS_FORBIDDEN,
   dateOf,
   greetingFor,
@@ -30,7 +29,6 @@ import {
 const COPIED_MS = 2000;
 const MESSAGE_UNREACHABLE = "Couldn't reach the server.";
 const MESSAGE_PASSKEY = "That passkey didn't sign you in.";
-const MESSAGE_HANDLE_TAKEN = 'That handle is taken.';
 const MESSAGE_INVITE_FAILED = "Couldn't make the invite.";
 const MESSAGE_INVITES_CLOSED = 'Only the site owner can invite people for now.';
 const MESSAGE_INK_FAILED = "Couldn't change your ink. Your letters keep the one they had.";
@@ -44,17 +42,6 @@ export const ENVELOPES: readonly { name: LetterEnvelope; label: string }[] = LET
 
 /** The form's working copy of the invite being made. */
 interface InviteDraft { kind: InviteKind; displayName: string; handle: string }
-
-/** A handle from a name: lowercase words joined by dashes, as the Worker expects. */
-export function handleFromName(name: string): string {
-  return name
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 32);
-}
 
 /** "A letter is waiting", "Three letters are waiting", or a nudge to write when nothing is. */
 export function waitingLine(list: readonly Correspondence[]): string {
@@ -150,7 +137,7 @@ export class LettersHomeComponent implements OnInit {
     this.inviteUrl.set('');
   }
 
-  async createInvite(displayName: string, handle: string): Promise<void> {
+  async createInvite(displayName: string): Promise<void> {
     const draft = this.invite();
     if (draft === null || this.isBusy()) return;
     this.isBusy.set(true);
@@ -158,7 +145,7 @@ export class LettersHomeComponent implements OnInit {
     try {
       const response = await this.letters.request('invites', {
         method: 'POST',
-        body: JSON.stringify({ kind: draft.kind, displayName: displayName.trim(), handle: handle.trim() }),
+        body: JSON.stringify({ kind: draft.kind, displayName: draft.kind === 'correspond' ? displayName.trim() : '', handle: draft.handle }),
       });
       if (!response.ok) {
         this.error.set(inviteFailure(response.status));
@@ -231,10 +218,6 @@ export class LettersHomeComponent implements OnInit {
     }
   }
 
-  suggestHandle(name: string, handleInput: HTMLInputElement): void {
-    if (handleInput.dataset['edited'] !== 'true') handleInput.value = handleFromName(name);
-  }
-
   private async load(): Promise<void> {
     void this.letters.refreshMe();
     try {
@@ -248,7 +231,6 @@ export class LettersHomeComponent implements OnInit {
 }
 
 function inviteFailure(status: number): string {
-  if (status === STATUS_CONFLICT) return MESSAGE_HANDLE_TAKEN;
   if (status === STATUS_FORBIDDEN) return MESSAGE_INVITES_CLOSED;
   return MESSAGE_INVITE_FAILED;
 }
