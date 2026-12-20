@@ -1,8 +1,15 @@
-import { Letter, letterNameProblem, letterSlug } from './letters-contract';
+import { Letter, datedName, letterNameProblem, letterSlug } from './letters-contract';
 import {
   INKS,
   NAME_MESSAGES,
   NAME_TAKEN,
+  dayWords,
+  headDateOf,
+  isNamed,
+  letterWords,
+  localDateOf,
+  nextDatedName,
+  slipHeadOf,
   inkNamed,
   inkOfHandle,
   draftsOf,
@@ -36,6 +43,7 @@ function letter(overrides: Partial<Letter>): Letter {
     sentAt: '2026-12-01T00:00:00Z',
     readAt: null,
     ink: null,
+    writtenOn: '2026-12-01',
     ...overrides,
   };
 }
@@ -61,15 +69,50 @@ describe('letters view helpers', () => {
     expect(letterNamed(letters, '')).toBeNull();
   });
 
-  it('refuses a name a letter could not be found or quoted by, or one the pair has used', () => {
-    expect(letterNameProblem('  ')).toBe('needs-name');
+  it('takes no name, but refuses one a letter could not be found or quoted by, one in the dated form, or one the pair has used', () => {
+    expect(letterNameProblem('  ')).toBeNull();
+    expect(letterNameProblem('2026.01.02-1')).toBe('dated-name');
+    expect(letterNameProblem('2026 01 02 12')).toBe('dated-name');
+    expect(letterNameProblem('Notes, 2026.01.02')).toBeNull();
     expect(letterNameProblem('See [1]')).toBe('bad-name');
     expect(letterNameProblem('?!')).toBe('bad-name');
     expect(letterNameProblem('x'.repeat(121))).toBe('long-name');
     const letters = [letter({ title: 'The lake' })];
-    expect(nameRefusal('', letters)).toBe(NAME_MESSAGES['needs-name']);
+    expect(nameRefusal('', letters)).toBeNull();
+    expect(nameRefusal('2026.01.02-1', letters)).toBe(NAME_MESSAGES['dated-name']);
     expect(nameRefusal('the LAKE.', letters)).toBe(NAME_TAKEN);
     expect(nameRefusal('The river', letters)).toBeNull();
+  });
+
+  it('reads a dated name out from the name alone, and leaves a typed name as typed', () => {
+    const now = new Date('2026-06-01T12:00:00');
+    const day = dayWords('2026-01-02', now);
+    expect(datedName('2026-01-02', 1)).toBe('2026.01.02-1');
+    expect(letterSlug(datedName('2026-01-02', 2))).toBe('2026-01-02-2');
+    expect(letterWords({ title: '2026.01.02-1' }, now)).toBe(`the letter of ${day}`);
+    expect(letterWords({ title: '2026.01.02-2' }, now)).toBe(`the second letter of ${day}`);
+    expect(letterWords({ title: 'Pears' }, now)).toBe('Pears');
+    expect(isNamed({ title: 'Pears' })).toBe(true);
+    expect(isNamed({ title: '2026.01.02-2' })).toBe(false);
+    // Another year shows its year.
+    expect(dayWords('2025-01-02', now)).toMatch(/2025/);
+    expect(dayWords('2026-01-02', now)).not.toMatch(/2026/);
+    const second = letter({ title: '2026.01.02-2', writtenOn: '2026-01-02' });
+    expect(slipHeadOf(second, now)).toBe(`${day} · second letter`);
+    expect(slipHeadOf(letter({ title: 'Pears', writtenOn: '2026-01-02' }), now)).toBe(day);
+    expect(headDateOf(second)).toMatch(/^Friday, /);
+  });
+
+  it("works out the dated name a letter sealed now would get, by the Worker's rule", () => {
+    const letters = [
+      letter({ title: '2026.12.20-1', writtenOn: '2026-12-20' }),
+      letter({ title: 'Pears', writtenOn: '2026-12-20', author: 'michael' }),
+      letter({ title: '2026.12.19-1', writtenOn: '2026-12-19' }),
+      letter({ title: 'Draft', writtenOn: '2026-12-20', status: 'draft' }),
+    ];
+    expect(nextDatedName(letters, '2026-12-20')).toBe('2026.12.20-3');
+    expect(nextDatedName(letters, '2026-12-21')).toBe('2026.12.21-1');
+    expect(localDateOf(new Date(2026, 0, 2, 23, 59))).toBe('2026-01-02');
   });
 
   it('lists sent letters newest first, drafts apart, and finds the neighbours of a letter', () => {

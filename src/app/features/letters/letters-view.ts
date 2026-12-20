@@ -3,6 +3,8 @@ import {
   LetterInk,
   LetterNameProblem,
   LetterPerson,
+  datedName,
+  datedNameParts,
   inkPickedFor,
   letterNameProblem,
   letterSlug,
@@ -31,8 +33,9 @@ export function letterNamed(letters: readonly Letter[], name: string): Letter | 
   return letters.find((letter) => letter.status === 'sent' && letterSlug(letter.title) === slug) ?? null;
 }
 
-/** Why the composer's name can't be sealed, in words; null when it can. A name the pair has used counts. */
+/** Why the seal's optional name can't be used, in words; null when it can (no name is fine). A name the pair has used counts. */
 export function nameRefusal(name: string, letters: readonly Letter[]): string | null {
+  if (name.trim() === '') return null;
   const problem = letterNameProblem(name);
   if (problem !== null) return NAME_MESSAGES[problem];
   return letterNamed(letters, name) === null ? null : NAME_TAKEN;
@@ -40,10 +43,84 @@ export function nameRefusal(name: string, letters: readonly Letter[]): string | 
 
 export const NAME_TAKEN = 'One of your letters already has this name. Letters are found by name, so give it its own.';
 export const NAME_MESSAGES: Readonly<Record<LetterNameProblem, string>> = {
-  'needs-name': 'Name this letter before sealing it. A reply quotes it by name.',
   'bad-name': 'A name needs a letter or a number in it, and no square brackets.',
   'long-name': 'Keep the name shorter: it goes on every quote of this letter.',
+  'dated-name': 'Names shaped like 2026.01.02-1 are kept for letters sent without a name. Leave it empty to get one.',
 };
+export const DATE_REFUSAL = "Your device's date is more than a day from today's. Check its clock, then seal it again.";
+export const TRY_AGAIN = 'Several letters were sealed at once. Seal it again in a moment.';
+
+/** A date as YYYY-MM-DD by this device's calendar: the day a letter is written on, as its writer sees it. */
+export function localDateOf(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** A calendar day as a local Date at noon, so no time zone moves it to the day before or after. */
+function noonOf(day: string): Date {
+  return new Date(`${day}T12:00:00`);
+}
+
+/** A day in words: `January 2`, with the year when it isn't this year's. */
+export function dayWords(day: string, now: Date = new Date()): string {
+  const date = noonOf(day);
+  const year = date.getFullYear() === now.getFullYear() ? undefined : 'numeric';
+  return date.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year });
+}
+
+/** The day a letter was written by its writer's calendar; for one sent before that was kept, its sending day here. */
+function dayWritten(letter: Letter): string {
+  return letter.writtenOn ?? localDateOf(new Date(letter.sentAt ?? letter.createdAt));
+}
+
+/** The date at the top of a letter, `Sunday, December 20, 2026`: the writer's day. */
+export function headDateOf(letter: Letter): string {
+  return noonOf(dayWritten(letter)).toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+}
+
+const ORDINALS = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+
+/**
+ * A sent letter as words: a name someone typed, as typed; a dated name read out, `2026.01.02-1` as
+ * "the letter of January 2" and `2026.01.02-2` as "the second letter of January 2". The words come
+ * from that name alone, so a later letter the same day never changes how an earlier one reads.
+ */
+export function letterWords(letter: Pick<Letter, 'title'>, now: Date = new Date()): string {
+  const dated = datedNameParts(letter.title);
+  if (dated === null) return letter.title.trim();
+  const nth = dated.nth > 1 ? `${ORDINALS[dated.nth] ?? `${dated.nth}th`} ` : '';
+  return `the ${nth}letter of ${dayWords(dated.writtenOn, now)}`;
+}
+
+/** True when a sent letter carries a name someone typed, not one given at sealing. */
+export function isNamed(letter: Pick<Letter, 'title'>): boolean {
+  return letter.title.trim() !== '' && datedNameParts(letter.title) === null;
+}
+
+/** With its first letter capitalized, for words that open a line. */
+export function capitalized(words: string): string {
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** A slip's top line: the writer's day, and which letter of it when it wasn't the only one so far. */
+export function slipHeadOf(letter: Letter, now: Date = new Date()): string {
+  const day = dayWords(dayWritten(letter), now);
+  const dated = datedNameParts(letter.title);
+  return dated !== null && dated.nth > 1 ? `${day} · ${ORDINALS[dated.nth] ?? `${dated.nth}th`} letter` : day;
+}
+
+/**
+ * The dated name a letter sealed today without a name would get, by the Worker's rule: one more
+ * than the pair's letters of that date, past any taken name. A letter the other person seals first
+ * moves it on; the Worker's answer is the one that counts.
+ */
+export function nextDatedName(letters: readonly Letter[], writtenOn: string): string {
+  const sent = letters.filter((letter) => letter.status === 'sent');
+  const taken = new Set(sent.map((letter) => letterSlug(letter.title)));
+  let nth = sent.filter((letter) => letter.writtenOn === writtenOn).length + 1;
+  while (taken.has(letterSlug(datedName(writtenOn, nth)))) nth += 1;
+  return datedName(writtenOn, nth);
+}
 
 /** The sent letters newest first, for the thread's list. */
 export function newestFirst(letters: readonly Letter[]): Letter[] {

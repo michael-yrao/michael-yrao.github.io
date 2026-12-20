@@ -37,6 +37,7 @@ export interface LetterRow {
   readonly read_at: string | null;
   readonly ink: string | null;
   readonly name_key: string | null;
+  readonly written_on: string | null;
 }
 
 export interface PasskeyRow {
@@ -295,23 +296,33 @@ export async function sendDraft(
   db: D1Database,
   id: string,
   authorId: string,
-  sealedIn: { nameKey: string; ink: string },
+  sealedIn: { nameKey: string; ink: string; writtenOn: string; sealed: string },
   nowIso: string,
 ): Promise<SendOutcome> {
   try {
     const result = await db
       .prepare(
         `UPDATE letters SET status = 'sent', sent_at = ?1, updated_at = ?1, name_key = ?4, ink = ?5,
+           written_on = ?6, sealed = ?7,
            number = (SELECT coalesce(max(number), 0) + 1 FROM letters peer WHERE peer.correspondence_id = letters.correspondence_id)
          WHERE id = ?2 AND author_id = ?3 AND status = 'draft'`,
       )
-      .bind(nowIso, id, authorId, sealedIn.nameKey, sealedIn.ink)
+      .bind(nowIso, id, authorId, sealedIn.nameKey, sealedIn.ink, sealedIn.writtenOn, sealedIn.sealed)
       .run();
     return result.meta.changes > 0 ? 'sent' : 'not-found';
   } catch (error) {
     if (/UNIQUE constraint failed:[^\n]*\bname_key\b/.test(String(error))) return 'name-taken';
     throw error;
   }
+}
+
+/** How many letters the pair has sent that were written on this date (by their writers' calendars). */
+export async function lettersWrittenOn(db: D1Database, correspondenceId: string, writtenOn: string): Promise<number> {
+  const row = await db
+    .prepare(`SELECT count(*) AS count FROM letters WHERE correspondence_id = ? AND written_on = ? AND status = 'sent'`)
+    .bind(correspondenceId, writtenOn)
+    .first<{ count: number }>();
+  return row?.count ?? 0;
 }
 
 /** True when the pair already has a sent letter with this name key. */

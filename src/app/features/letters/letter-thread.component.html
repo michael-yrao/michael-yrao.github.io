@@ -33,9 +33,10 @@
               }
               <header class="sheet__head">
                 <span class="sheet__number">{{ isMine(letter) ? 'To ' + t.with.displayName : 'To you' }}</span>
-                <time class="sheet__date" [attr.datetime]="letter.sentAt">{{ longDateOf(letter.sentAt) }}</time>
+                <time class="sheet__date" [attr.datetime]="letter.writtenOn ?? letter.sentAt">{{ headDateOf(letter) }}</time>
               </header>
-              <h1 class="sheet__title">{{ letterLabel(letter) }}</h1>
+              <!-- A letter sent without a name shows no title, as letters don't; its heading stays for screen readers. -->
+              <h1 class="sheet__title" [class.sheet__title--hidden]="!isNamed(letter)">{{ wordsFor(letter) }}</h1>
               <div class="sheet__text">
                 <app-letter-body [body]="letter.body" [person]="person()" [sources]="sources()" />
               </div>
@@ -62,7 +63,7 @@
           <nav class="turn" aria-label="Other letters">
             @if (beside().previous; as previous) {
               <button class="turn__link" type="button" (click)="turnPage('previous')">
-                &larr; {{ letterLabel(previous) }}<span class="turn__who">from {{ authorOf(previous) }}</span>
+                &larr; {{ wordsFor(previous) }}<span class="turn__who">from {{ authorOf(previous) }}</span>
               </button>
             } @else {
               <span></span>
@@ -72,7 +73,7 @@
             }
             @if (beside().next; as next) {
               <button class="turn__link turn__link--next" type="button" (click)="turnPage('next')">
-                {{ letterLabel(next) }} &rarr;<span class="turn__who">from {{ authorOf(next) }}</span>
+                {{ wordsFor(next) }} &rarr;<span class="turn__who">from {{ authorOf(next) }}</span>
               </button>
             } @else {
               <span></span>
@@ -101,11 +102,13 @@
                       <span class="seal slip__seal" aria-hidden="true">{{ initialOf(authorOf(letter)) }}</span>
                       <span class="slip__sealed-text">
                         <span class="slip__invite">A letter from {{ authorOf(letter) }}</span>
-                        <span class="slip__unread">{{ dateOf(letter.sentAt) }} · unread, break the seal</span>
+                        <span class="slip__unread">{{ slipHeadOf(letter) }} · unread, break the seal</span>
                       </span>
                     } @else {
-                      <span class="slip__head">{{ dateOf(letter.sentAt) }}</span>
-                      <span class="slip__title">{{ letterLabel(letter) }}</span>
+                      <span class="slip__head">{{ slipHeadOf(letter) }}</span>
+                      @if (isNamed(letter)) {
+                        <span class="slip__title">{{ letter.title }}</span>
+                      }
                       <span class="slip__excerpt">{{ excerptOf(letter.body) }}</span>
                       <span class="slip__signature">{{ isMine(letter) ? 'you' : authorOf(letter) }}</span>
                     }
@@ -155,17 +158,6 @@
             <span class="sheet__number">To {{ t.with.displayName }}</span>
             <span class="sheet__date">{{ today }}</span>
           </header>
-          <input
-            class="writing__title"
-            type="text"
-            maxlength="120"
-            placeholder="Name this letter"
-            aria-label="The letter's name"
-            aria-describedby="name-note"
-            [value]="draft.title"
-            (input)="onType('title', $any($event.target).value)"
-          />
-          <p id="name-note" class="writing__name-note">Every letter has a name. Replies quote it by that name.</p>
           <textarea
             #body
             class="composer__body"
@@ -186,6 +178,24 @@
             @case ('seal') {
               <div class="confirm" role="group" aria-label="Seal and send">
                 <p>Once sealed, a letter can't be changed. That's what keeps every quote of it true.</p>
+                <p>
+                  @if (draft.title.trim() === '') {
+                    Without a name it will be known by its date, <span class="confirm__name-shown">{{ datedNameNow() }}</span>.
+                  } @else {
+                    It will be known as <span class="confirm__name-shown">{{ draft.title.trim() }}</span>.
+                  }
+                </p>
+                <label class="confirm__name">
+                  <span>Name it, if you like</span>
+                  <input
+                    class="writing__title"
+                    type="text"
+                    maxlength="120"
+                    [placeholder]="datedNameNow()"
+                    [value]="draft.title"
+                    (input)="onType('title', $any($event.target).value)"
+                  />
+                </label>
                 <div class="confirm__actions">
                   <button class="wax" type="button" [disabled]="isBusy()" (click)="send()">Seal it and send</button>
                   <button class="aside" type="button" (click)="confirming.set(null)">Not yet</button>
@@ -215,8 +225,11 @@
           </button>
           @if (isKeyOpen()) {
             <dl class="key">
-              <dt><code>&gt; [The lake] words</code></dt>
-              <dd>a quote of your letter named <em>The lake</em>. Select words in a letter and choose <em>Quote this</em>.</dd>
+              <dt><code>&gt; [2026.01.02-1] words</code></dt>
+              <dd>
+                a quote of the letter of January 2 (or <code>[The lake]</code> for one named <em>The lake</em>). Select words in a
+                letter and choose <em>Quote this</em>: it writes this for you.
+              </dd>
               <dt><code>**bold**</code> <code>*italic*</code></dt>
               <dd><strong>bold</strong>, <em>italic</em></dd>
               <dt><code>## Heading</code></dt>

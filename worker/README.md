@@ -183,20 +183,27 @@ drops third-party cookies.
 | `PUT /letters/with/<handle>/envelope` `{envelope}` | a member of the pair | The envelope (`LETTER_ENVELOPES`, or `null`) you keep this person's letters in. Only you see it. |
 | `GET /letters/with/<handle>` | a member of the pair | The pair's sent letters plus your own drafts. |
 | `POST /letters/with/<handle>/drafts`, `PUT` or `DELETE /letters/drafts/<id>` | the draft's author | Write, edit or discard a draft. |
-| `POST /letters/drafts/<id>/send` | the draft's author | Checks the name and the quotes, then sends, stamping the ink the sender writes in. A sent letter never changes. |
+| `POST /letters/drafts/<id>/send` | the draft's author | Checks the optional name, the date and the quotes, then sends, stamping the ink and the writer's date, and a dated name when it has none. A sent letter never changes. |
 | `POST /letters/letters/<id>/read` | the recipient | Marks the letter read. |
 
 A letter or pair you are not part of answers **404, never 403**, so a stranger cannot learn that it
 exists. Auth routes allow 10 tries a minute per IP (`LETTERS_AUTH`), writes 30 (`LETTERS_WRITES`); a
 missing binding fails closed with 503.
 
-**Names.** Every sent letter has a name (its title), and a letter is found by it: its link is
+**Names.** A name (the title) is optional, but every sent letter has one: a letter sent without a
+name is given a dated name at send, the writer's date and which letter of that date it is in the pair,
+both people's counted: `2026.01.02-1`, `2026.01.02-2`. The site reads it out ("the second letter of
+January 2"); quotes and links use it as is. A letter is found by its name: its link is
 `/letter/<handle>/<slug>` and quotes cite it. `letterSlug` in the contract makes the reference (case,
-punctuation and accent encoding don't count), so a pair can't send two letters whose names differ only
-in those. Sending refuses `422 needs-name`, `bad-name` (square brackets, a line break, or no letter or
-digit) or `long-name` (over 120 characters), and `409 name-taken`. Names are sealed with the body, so
+punctuation and accent encoding don't count). The send body `{ writtenOn }` is the writer's local date,
+taken when it is within a day of the Worker's UTC date (else `422 bad-date`; no body means the UTC date),
+and is kept in `written_on` (migration 0003), which heads the letter and gives the next dated name its
+number. Sending refuses `422 bad-name` (square brackets, a line break, or no letter or digit),
+`long-name` (over 120 characters), `dated-name` (a typed name in the dated form, which could take a
+slot from a letter of that date sent later) and `409 name-taken`. Names are sealed with the body, so
 uniqueness is held by `name_key`, an HMAC of the pair id and the slug under a key derived (HKDF) from
 `LETTERS_KEY`, with a UNIQUE index: it shows that two letters of one pair share a name, never the name.
+A dated send that loses a race for a number takes the next (`409 try-again` after 20 in a row).
 Rotating `LETTERS_KEY` means recomputing it. The `number` column stays, for order only.
 
 **Quotes.** A paragraph whose every line starts with `>` is a quote, and `> [name]` cites the pair's

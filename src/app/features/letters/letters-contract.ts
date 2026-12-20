@@ -53,14 +53,34 @@ export function letterSlug(name: string): string {
   return name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
 }
 
-/** Why a letter can't be sent under this name, or null when it can. */
-export type LetterNameProblem = 'needs-name' | 'bad-name' | 'long-name';
+/**
+ * The name a letter sent without one is given: the writer's date, then which letter of that date it
+ * is among the pair's letters, both people's counted, as `2026.01.02-1`, `2026.01.02-2`. Counting
+ * the pair's letters, not one writer's, makes the name unique in the pair on its own.
+ */
+export function datedName(writtenOn: string, nth: number): string {
+  return `${writtenOn.replace(/-/g, '.')}-${nth}`;
+}
+
+/** The date and count of a dated name (read by its slug, so `2026 01 02 1` counts), or null for any other name. */
+export function datedNameParts(name: string): { writtenOn: string; nth: number } | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})-(\d+)$/.exec(letterSlug(name));
+  return match === null ? null : { writtenOn: `${match[1]}-${match[2]}-${match[3]}`, nth: Number(match[4]) };
+}
+
+/**
+ * Why a letter can't be sent under this name, or null when it can. No name is fine: the letter is
+ * given a dated name at send. A name typed in the dated form is refused, so it can't take a slot
+ * from a letter of that date sent later.
+ */
+export type LetterNameProblem = 'bad-name' | 'long-name' | 'dated-name';
 export function letterNameProblem(name: string): LetterNameProblem | null {
   const trimmed = name.trim();
-  if (trimmed === '') return 'needs-name';
+  if (trimmed === '') return null;
   if (trimmed.length > MAX_LETTER_NAME_CHARS) return 'long-name';
   // Brackets would end the name early inside `> [name]`; a name needs a letter or digit to link to.
   if (/[[\]\r\n]/.test(trimmed) || letterSlug(trimmed) === '') return 'bad-name';
+  if (datedNameParts(trimmed) !== null) return 'dated-name';
   return null;
 }
 
@@ -92,9 +112,13 @@ export interface Letter {
   readAt: string | null;
   /** The ink it was sealed in (fixed at send), or for a draft the author's ink now; null when never chosen. */
   ink: LetterInk | null;
+  /** The day it was written by the writer's calendar (YYYY-MM-DD), fixed at send; null for a draft. */
+  writtenOn: string | null;
 }
 export interface ThreadResponse { with: LetterPerson; me: LetterPerson; letters: Letter[] }
 export interface DraftInput { title: string; body: string }
+/** The writer's own date when they seal it; the Worker takes it within a day of its own. */
+export interface SendRequest { writtenOn: string }
 export interface LetterResponse { letter: Letter }
 export type InviteKind = 'new-account' | 'add-device' | 'correspond';
 export interface InviteCreateRequest { kind: InviteKind; displayName: string; handle: string }

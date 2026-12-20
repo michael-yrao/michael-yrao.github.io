@@ -19,16 +19,19 @@ import { map } from 'rxjs';
 import { quoteMarkup } from '../../shared/markup/blocks';
 import { TouchPoint, swipeDirection } from '../../shared/utils/swipe';
 import { LetterBodyComponent, QuoteSource } from './letter-body.component';
-import { Letter, LetterNameProblem, LetterResponse, ThreadResponse } from './letters-contract';
+import { Letter, LetterNameProblem, LetterResponse, SendRequest, ThreadResponse } from './letters-contract';
 import { LettersDeskComponent } from './letters-desk.component';
 import { LettersSessionService } from './letters-session.service';
 import {
+  DATE_REFUSAL,
   NAME_MESSAGES,
   NAME_TAKEN,
+  TRY_AGAIN,
   STATUS_CONFLICT,
   STATUS_TOO_MANY,
   STATUS_UNPROCESSABLE,
   authorName,
+  capitalized,
   dateOf,
   draftsOf,
   excerptOf,
@@ -37,13 +40,19 @@ import {
   insertQuote,
   isUnread,
   inkNamed,
+  headDateOf,
+  isNamed,
   letterLabel,
   letterNamed,
   letterPath,
+  letterWords,
   lettersBeside,
+  localDateOf,
   longDateOf,
   nameRefusal,
   newestFirst,
+  nextDatedName,
+  slipHeadOf,
   timeBetween,
 } from './letters-view';
 
@@ -71,9 +80,11 @@ async function sendFailure(response: Response): Promise<string> {
     const body = (await response.json()) as { error?: string; name?: string };
     if (body.error === 'empty-letter') return MESSAGE_EMPTY;
     if (body.error === 'name-taken') return NAME_TAKEN;
+    if (body.error === 'bad-date') return DATE_REFUSAL;
+    if (body.error === 'try-again') return TRY_AGAIN;
     if (body.error !== undefined && body.error in NAME_MESSAGES) return NAME_MESSAGES[body.error as LetterNameProblem];
     if (body.error === 'bad-quote') {
-      return `A quote doesn't match a letter named “${body.name ?? ''}” word for word, or no letter has that name.`;
+      return `A quote doesn't match “${body.name ?? ''}” word for word, or no letter is called that.`;
     }
   } catch {
     // fall through
@@ -167,10 +178,12 @@ export class LetterThreadComponent implements OnInit {
       const path = letterPath(letter);
       if (path === '') continue;
       const writer = letter.author === thread.me.handle ? 'You' : thread.with.displayName;
-      sources.set(path, { writer, color: this.inkOf(letter), title: letterLabel(letter), path });
+      sources.set(path, { writer, color: this.inkOf(letter), words: letterWords(letter), isName: isNamed(letter), path });
     }
     return sources;
   });
+  /** The name the letter being sealed gets if it is given none, as the letters on hand say. */
+  readonly datedNameNow = computed(() => nextDatedName(this.thread()?.letters ?? [], localDateOf(new Date())));
   readonly pairLine = computed(() => {
     const letters = this.chronological();
     if (letters.length === 0) return 'Nothing written yet.';
@@ -191,6 +204,9 @@ export class LetterThreadComponent implements OnInit {
   readonly today = longDateOf(new Date().toISOString());
   readonly letterLabel = letterLabel;
   readonly letterPath = letterPath;
+  readonly headDateOf = headDateOf;
+  readonly isNamed = isNamed;
+  readonly slipHeadOf = (letter: Letter) => slipHeadOf(letter);
   readonly dateOf = dateOf;
   readonly longDateOf = longDateOf;
   readonly excerptOf = excerptOf;
@@ -243,6 +259,11 @@ export class LetterThreadComponent implements OnInit {
   inkOf(letter: Letter): string {
     if (letter.ink !== null) return inkNamed(letter.ink).color;
     return this.isMine(letter) ? this.inks().me.color : this.inks().other.color;
+  }
+
+  /** A sent letter as words opening a line: its name, or "The second letter of January 2". */
+  wordsFor(letter: Letter): string {
+    return capitalized(letterWords(letter));
   }
 
   /** The wait before letter `index` of the thread, in words. */
@@ -329,7 +350,7 @@ export class LetterThreadComponent implements OnInit {
     return this.keep(draft);
   }
 
-  /** The first press of Seal & send asks; sending happens on the answer. A missing or used name is caught here first. */
+  /** The first press of Seal & send asks, offering an optional name; sending happens on the answer. */
   askToSeal(): void {
     const draft = this.composer();
     if (draft === null) return;
@@ -342,11 +363,10 @@ export class LetterThreadComponent implements OnInit {
     this.confirming.set('seal');
   }
 
-  /** Why this draft can't be sealed yet, in words (its name, then its body); null when it can. */
+  /** Why this draft can't be sealed yet, in words (its body, then any name); null when it can. */
   private sealRefusal(draft: Composer): string | null {
-    const name = nameRefusal(draft.title, this.thread()?.letters ?? []);
-    if (name !== null) return name;
-    return draft.body.trim() === '' ? MESSAGE_EMPTY : null;
+    if (draft.body.trim() === '') return MESSAGE_EMPTY;
+    return nameRefusal(draft.title, this.thread()?.letters ?? []);
   }
 
   async send(): Promise<void> {
@@ -358,17 +378,17 @@ export class LetterThreadComponent implements OnInit {
       await this.saving;
       const draft = this.composer();
       if (draft === null) return;
+      // A refusal leaves the question open: the name it offers is usually what needs changing.
       const refusal = this.sealRefusal(draft);
       if (refusal !== null) {
-        this.confirming.set(null);
         this.error.set(refusal);
         return;
       }
       const saved = await this.keep(draft);
       if (saved === null) return;
-      const response = await this.letters.request(`drafts/${saved.id}/send`, { method: 'POST' });
+      const request: SendRequest = { writtenOn: localDateOf(new Date()) };
+      const response = await this.letters.request(`drafts/${saved.id}/send`, { method: 'POST', body: JSON.stringify(request) });
       if (!response.ok) {
-        this.confirming.set(null);
         this.error.set(await sendFailure(response));
         return;
       }

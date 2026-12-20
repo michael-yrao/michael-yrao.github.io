@@ -6,10 +6,10 @@ import { MarkupBlock, blocksOf } from '../../shared/markup/blocks';
 import { letterSlug } from './letters-contract';
 
 /**
- * A letter that may be quoted: who wrote it, in which ink (a quote keeps its writer's hand), the name
- * it was sent under and the last segment of its link.
+ * A letter that may be quoted: who wrote it, in which ink (a quote keeps its writer's hand), how it
+ * reads (its typed name, or "the letter of January 2" for a dated one) and the last segment of its link.
  */
-export interface QuoteSource { writer: string; color: string; title: string; path: string }
+export interface QuoteSource { writer: string; color: string; words: string; isName: boolean; path: string }
 
 /** A letter body rendered from its markup: text nodes only, quotes captioned with a link to the letter they cite. */
 @Component({
@@ -51,7 +51,14 @@ export interface QuoteSource { writer: string; color: string; title: string; pat
             </blockquote>
             @if (cited !== null) {
               <figcaption>
-                <a [routerLink]="['/letter', person(), cited.path]">{{ cited.writer }} wrote, in <cite>{{ cited.title }}</cite></a>
+                <a [routerLink]="['/letter', person(), cited.path]"
+                  >{{ cited.writer }} wrote, in
+                  @if (cited.isName) {
+                    <cite>{{ cited.words }}</cite>
+                  } @else {
+                    {{ cited.words }}
+                  }</a
+                >
               </figcaption>
             } @else if (block.source !== null) {
               <figcaption>from <cite>{{ block.source }}</cite></figcaption>

@@ -6,6 +6,7 @@ import { bearerToken, failure, fetchUser, isRecord, type FetchImpl, type HeaderM
 import { gateOrigin, preflight, type PatternSenseEnv } from '../pattern-sense/handler';
 import { backupLetters, type LettersBackupEnv } from './backup';
 import {
+  datedName,
   isLetterEnvelope,
   isLetterInk,
   letterNameProblem,
@@ -55,7 +56,9 @@ import {
   passkeyById,
   passkeysOf,
   releaseInvite,
+  lettersWrittenOn,
   sendDraft,
+  type SendOutcome,
   sentLettersNamed,
   setEnvelope,
   sessionAccount,
@@ -583,6 +586,7 @@ async function toLetter(call: Signed, row: LetterRow, authors: ReadonlyMap<strin
     readAt: row.read_at,
     // A sent letter keeps the ink it was sealed in; a draft is still in its author's hand.
     ink: inkOf(row.status === 'sent' ? row.ink : (author?.ink ?? null)),
+    writtenOn: row.written_on,
   };
 }
 
@@ -673,9 +677,52 @@ async function quoteRefusal(call: Signed, draft: LetterRow, body: string): Promi
   return null;
 }
 
+const DAY_MS = 86_400_000;
+/** Sends racing for one dated name move on to the next number; this many in a row means try again later. */
+const MAX_DATED_TRIES = 20;
+
 /**
- * Sends a draft. It needs a name the pair hasn't used (`needs-name`/`bad-name`/`long-name` 422,
- * `name-taken` 409), a body, and quotes that are real passages of the letters they name.
+ * The day a letter was written, by the writer's calendar: the page's `writtenOn` when it is a real
+ * date within a day of the Worker's UTC date (time zones run from UTC-12 to UTC+14, so every
+ * writer's today is one of those three days); the UTC date when the page sends none; else null.
+ */
+function dayOfWriting(body: unknown, nowIso: string): string | null {
+  const today = nowIso.slice(0, 10);
+  const asked = isRecord(body) ? body['writtenOn'] : undefined;
+  if (asked === undefined) return today;
+  if (typeof asked !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(asked)) return null;
+  const day = Date.parse(`${asked}T00:00:00Z`);
+  if (Number.isNaN(day) || new Date(day).toISOString().slice(0, 10) !== asked) return null;
+  return Math.abs(day - Date.parse(`${today}T00:00:00Z`)) <= DAY_MS ? asked : null;
+}
+
+/**
+ * Sends a letter that has no name under its dated name: the pair's next number for that date.
+ * The number is taken at send, and the UNIQUE name_key index is the real guard: a send that loses
+ * a race for a number moves on to the next.
+ */
+async function sendDated(
+  call: Signed,
+  draft: LetterRow,
+  body: string,
+  sealedIn: { ink: string; writtenOn: string },
+): Promise<SendOutcome> {
+  const first = (await lettersWrittenOn(call.db, draft.correspondence_id, sealedIn.writtenOn)) + 1;
+  for (let nth = first; nth < first + MAX_DATED_TRIES; nth += 1) {
+    const name = datedName(sealedIn.writtenOn, nth);
+    const nameKey = await nameKeyOf(call.key, draft.correspondence_id, letterSlug(name));
+    if (await nameTaken(call.db, draft.correspondence_id, nameKey)) continue;
+    const sealed = await sealLetter(call.key, { title: name, body });
+    const outcome = await sendDraft(call.db, draft.id, call.me.id, { nameKey, ...sealedIn, sealed }, call.nowIso);
+    if (outcome !== 'name-taken') return outcome;
+  }
+  return 'name-taken';
+}
+
+/**
+ * Sends a draft. A name is optional: a name it has must be free in the pair (`name-taken` 409) and
+ * not in the dated form; without one it is given its dated name. It also needs a body, a believable
+ * `writtenOn`, and quotes that are real passages of the letters they name.
  */
 async function handleSend(call: Signed, id: string): Promise<Response> {
   const refusal = await limit(call, call.env.LETTERS_WRITES);
@@ -686,8 +733,13 @@ async function handleSend(call: Signed, id: string): Promise<Response> {
   const nameProblem = letterNameProblem(text.title);
   if (nameProblem !== null) return failure(HTTP_UNPROCESSABLE, nameProblem, call.cors);
   if (text.body.trim() === '') return failure(HTTP_UNPROCESSABLE, 'empty-letter', call.cors);
-  const nameKey = await nameKeyOf(call.key, draft.correspondence_id, letterSlug(text.title));
-  if (await nameTaken(call.db, draft.correspondence_id, nameKey)) return failure(HTTP_CONFLICT, 'name-taken', call.cors);
+  const writtenOn = dayOfWriting(await parseJson(call.request), call.nowIso);
+  if (writtenOn === null) return failure(HTTP_UNPROCESSABLE, 'bad-date', call.cors);
+  const name = text.title.trim();
+  const nameKey = name === '' ? null : await nameKeyOf(call.key, draft.correspondence_id, letterSlug(name));
+  if (nameKey !== null && (await nameTaken(call.db, draft.correspondence_id, nameKey))) {
+    return failure(HTTP_CONFLICT, 'name-taken', call.cors);
+  }
   const badQuote = await quoteRefusal(call, draft, text.body);
   if (badQuote !== null) return badQuote;
   // Sealed in the ink the sender writes in with this person now, picked or chosen, so it never changes later.
@@ -697,8 +749,11 @@ async function handleSend(call: Signed, id: string): Promise<Response> {
     { handle: call.me.handle, ink: inkOf(call.me.ink) },
     { handle: pair.other_handle, ink: inkOf(pair.other_ink) },
   ).me;
-  const outcome = await sendDraft(call.db, id, call.me.id, { nameKey, ink }, call.nowIso);
-  if (outcome === 'name-taken') return failure(HTTP_CONFLICT, 'name-taken', call.cors);
+  const outcome =
+    nameKey === null
+      ? await sendDated(call, draft, text.body, { ink, writtenOn })
+      : await sendDraft(call.db, id, call.me.id, { nameKey, ink, writtenOn, sealed: draft.sealed }, call.nowIso);
+  if (outcome === 'name-taken') return failure(HTTP_CONFLICT, nameKey === null ? 'try-again' : 'name-taken', call.cors);
   if (outcome === 'not-found') return notFound(call.cors);
   scheduleBackup(call);
   return letterResponse(call, id);

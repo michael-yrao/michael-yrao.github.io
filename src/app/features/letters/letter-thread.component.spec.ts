@@ -9,7 +9,7 @@ import { letterThreadMatcher } from './letter-thread-matcher';
 import { LetterThreadComponent, isWhollyVisible } from './letter-thread.component';
 import { Letter, ThreadResponse } from './letters-contract';
 import { LETTERS_SESSION_KEY } from './letters-session.service';
-import { NAME_MESSAGES, NAME_TAKEN, inkNamed } from './letters-view';
+import { NAME_TAKEN, dayWords, inkNamed, localDateOf } from './letters-view';
 
 const ME = { handle: 'michael', displayName: 'Michael', ink: null };
 // Alice writes in teal now, but sealed her first letter in oxblood: that letter keeps oxblood.
@@ -28,6 +28,7 @@ function letter(overrides: Partial<Letter>): Letter {
     sentAt: '2026-12-01T00:00:00Z',
     readAt: null,
     ink: null,
+    writtenOn: '2026-12-01',
     ...overrides,
   };
 }
@@ -37,8 +38,9 @@ const THREAD: ThreadResponse = {
   me: ME,
   letters: [
     letter({ ink: 'oxblood' }),
-    letter({ id: 'l2', number: 2, author: 'michael', title: 'Of course', body: '> [Pears] We ate them all.\n\nOf course.', readAt: null }),
-    letter({ id: 'd1', number: null, status: 'draft', author: 'michael', title: 'Unsent', body: 'Half a thought', sentAt: null }),
+    // Sent without a name, the second letter of its day: it was given the dated name 2026.12.01-2.
+    letter({ id: 'l2', number: 2, author: 'michael', title: '2026.12.01-2', body: '> [Pears] We ate them all.\n\nOf course.', readAt: null }),
+    letter({ id: 'd1', number: null, status: 'draft', author: 'michael', title: 'Unsent', body: 'Half a thought', sentAt: null, writtenOn: null }),
   ],
 };
 
@@ -103,12 +105,15 @@ describe('LetterThreadComponent', () => {
     vi.stubGlobal('fetch', routeFetch());
     const page = await setup('/letter/alice');
     const slips = [...page.element.querySelectorAll<HTMLAnchorElement>('a.slip')];
-    expect(slips.map((slip) => slip.getAttribute('href'))).toEqual(['/letter/alice/pears', '/letter/alice/of-course']);
+    expect(slips.map((slip) => slip.getAttribute('href'))).toEqual(['/letter/alice/pears', '/letter/alice/2026-12-01-2']);
     expect(text(page)).not.toMatch(/Letter \d/);
     expect(slips[0]!.classList).toContain('slip--sealed');
     expect(slips[0]!.textContent).toContain('A letter from Alice');
     expect(slips[0]!.textContent).not.toContain('The pears came early.');
     expect(slips[1]!.textContent).toContain('Of course.');
+    // A letter sent without a name shows no title; its top line says which letter of the day it is.
+    expect(slips[1]!.querySelector('.slip__title')).toBeNull();
+    expect(slips[1]!.querySelector('.slip__head')?.textContent).toBe(`${dayWords('2026-12-01')} · second letter`);
     expect(slips[1]!.textContent).not.toContain('We ate them all.');
     expect(slips[1]!.closest('li')?.classList).toContain('timeline__entry--mine');
     expect(page.element.querySelector('.gap')?.textContent).toContain('the same day');
@@ -119,14 +124,17 @@ describe('LetterThreadComponent', () => {
   it('opens a letter by its name, captions a quote with who wrote which letter, in the ink it was sealed in', async () => {
     const fetchMock = routeFetch();
     vi.stubGlobal('fetch', fetchMock);
-    const page = await setup('/letter/alice/of-course');
+    const page = await setup('/letter/alice/2026-12-01-2');
     const caption = page.element.querySelector('figcaption a');
     expect(caption?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Alice wrote, in Pears');
     expect(caption?.getAttribute('href')).toBe('/letter/alice/pears');
     const quote = page.element.querySelector<HTMLElement>('.body__quote');
     expect(quote?.style.getPropertyValue('--quote-ink')).toBe(inkNamed('oxblood').color);
     expect(page.element.querySelector('.sheet__signature')?.textContent).toContain('Michael');
-    expect(page.element.querySelector('h1')?.textContent).toContain('Of course');
+    // No title on the page, as letters have none; the heading reads the dated name out for screen readers.
+    const heading = page.element.querySelector('h1');
+    expect(heading?.textContent?.trim()).toBe(`The second letter of ${dayWords('2026-12-01')}`);
+    expect(heading?.classList).toContain('sheet__title--hidden');
     expect(page.element.querySelector('.turn')?.textContent).toContain('Pears');
     expect(page.element.querySelector('.broken-seal')).toBeNull();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/read'))).toBe(false);
@@ -136,6 +144,8 @@ describe('LetterThreadComponent', () => {
     await settle(page);
     expect(text(page)).toContain('The pears came early.');
     expect(page.element.querySelector('h1')?.textContent).toContain('Pears');
+    expect(page.element.querySelector('h1')?.classList).not.toContain('sheet__title--hidden');
+    expect(page.element.querySelector('.turn')?.textContent).toContain(`The second letter of ${dayWords('2026-12-01')}`);
     expect(page.element.querySelector('.broken-seal')).not.toBeNull();
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('letters/l1/read'))).toBe(true);
   });
@@ -154,38 +164,45 @@ describe('LetterThreadComponent', () => {
     expect(textarea?.value).toBe('> [Pears] We ate them all.\n\n');
   });
 
-  it('asks for a name of its own before sealing, then sends and lands on the new letter; a bad quote names the letter', async () => {
+  it('seals without a name under the next dated name, or under a name offered at the seal', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
-    const sent = letter({ id: 'n1', number: 3, author: 'michael', title: 'Hello', body: 'Hi' });
-    vi.stubGlobal(
-      'fetch',
-      routeFetch({
-        'POST with/alice/drafts': () => reply({ letter: letter({ id: 'n1', number: null, status: 'draft', author: 'michael', body: 'Hi' }) }),
-        'POST drafts/n1/send': () => reply({ letter: sent }),
-      }),
-    );
+    const today = localDateOf(new Date());
+    const dated = `${today.replace(/-/g, '.')}-1`;
+    const sent = letter({ id: 'n1', number: 3, author: 'michael', title: dated, writtenOn: today, body: 'Hi' });
+    const fetchMock = routeFetch({
+      'POST with/alice/drafts': () => reply({ letter: letter({ id: 'n1', number: null, status: 'draft', author: 'michael', title: '', body: 'Hi' }) }),
+      'POST drafts/n1/send': () => reply({ letter: sent }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
     const page = await setup('/letter/alice');
     const navigate = vi.spyOn(page.router, 'navigate');
     const { component } = page;
     component.write();
-    component.askToSeal();
-    expect(component.error()).toBe(NAME_MESSAGES['needs-name']);
-    component.onType('title', 'pears!');
-    component.askToSeal();
-    expect(component.error()).toBe(NAME_TAKEN);
-    page.harness.detectChanges();
-    // The refusal sits in the composer by the name it is about, not at the foot of the page.
-    expect(page.element.querySelector('.sheet--writing .writing__error')?.textContent).toContain(NAME_TAKEN);
-    expect(page.element.querySelectorAll('[role="alert"]')).toHaveLength(1);
-    component.onType('title', 'Hello');
+    expect(page.element.querySelector('.sheet--writing input')).toBeNull();
     component.askToSeal();
     expect(component.error()).toBe('Write something before sealing it.');
     expect(component.confirming()).toBeNull();
     component.onType('body', 'Hi');
     component.askToSeal();
+    // No name is asked for: the question says the dated name it will get, and offers a name instead.
     expect(component.confirming()).toBe('seal');
+    page.harness.detectChanges();
+    expect(page.element.querySelector('.confirm')?.textContent?.replace(/\s+/g, ' ')).toContain(`Without a name it will be known by its date, ${dated}.`);
+    expect(page.element.querySelector<HTMLInputElement>('.confirm input')?.placeholder).toBe(dated);
+
+    // A name the pair has used is refused, and the question stays open to change it.
+    component.onType('title', 'pears!');
     await component.send();
-    expect(navigate).toHaveBeenCalledWith(['/letter', 'alice', 'hello'], { replaceUrl: false });
+    expect(component.error()).toBe(NAME_TAKEN);
+    expect(component.confirming()).toBe('seal');
+    page.harness.detectChanges();
+    expect(page.element.querySelector('.sheet--writing .writing__error')?.textContent).toContain(NAME_TAKEN);
+    expect(page.element.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    component.onType('title', '');
+    await component.send();
+    const sealed = fetchMock.mock.calls.find(([url]) => String(url).endsWith('drafts/n1/send'));
+    expect(JSON.parse(String(sealed?.[1]?.body))).toEqual({ writtenOn: today });
+    expect(navigate).toHaveBeenCalledWith(['/letter', 'alice', dated.replace(/\./g, '-')], { replaceUrl: false });
     expect(component.composer()).toBeNull();
 
     vi.stubGlobal(
@@ -197,8 +214,7 @@ describe('LetterThreadComponent', () => {
     );
     component.editDraft(THREAD.letters[2]!);
     await component.send();
-    expect(component.error()).toContain('A quote doesn\'t match a letter named “Pears”');
-    expect(component.confirming()).toBeNull();
+    expect(component.error()).toContain('A quote doesn\'t match “Pears”');
 
     // Someone else's letter took the name between loading and sealing: the Worker's 409 says so.
     vi.stubGlobal(
