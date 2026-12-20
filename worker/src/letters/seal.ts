@@ -1,22 +1,18 @@
-// A letter's title, body and place, encrypted together at rest. D1 holds only the sealed string.
+// A letter's title and body, encrypted together at rest. D1 holds only the sealed string.
 import { decryptPayload, encryptPayload, fromBase64 } from '../crypto/aes-gcm';
 
 export interface LetterText {
   readonly title: string;
   readonly body: string;
-  /** Where it was written from; sealed with the text because a place says where someone was. */
-  readonly place: string;
 }
 
 export function sealLetter(key: string, text: LetterText): Promise<string> {
-  return encryptPayload(key, JSON.stringify({ title: text.title, body: text.body, place: text.place }));
+  return encryptPayload(key, JSON.stringify({ title: text.title, body: text.body }));
 }
 
 export async function openLetter(key: string, sealed: string): Promise<LetterText> {
   const parsed = JSON.parse(await decryptPayload(key, sealed)) as Partial<LetterText>;
-  const text = (value: unknown) => (typeof value === 'string' ? value : '');
-  // Letters sealed before places existed have none, and read as written from nowhere in particular.
-  return { title: text(parsed.title), body: text(parsed.body), place: text(parsed.place) };
+  return { title: typeof parsed.title === 'string' ? parsed.title : '', body: typeof parsed.body === 'string' ? parsed.body : '' };
 }
 
 const NAME_KEY_INFO = new TextEncoder().encode('letters/name-key/v1');

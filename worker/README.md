@@ -183,32 +183,24 @@ drops third-party cookies.
 | `PUT /letters/with/<handle>/envelope` `{envelope}` | a member of the pair | The envelope (`LETTER_ENVELOPES`, or `null`) you keep this person's letters in. Only you see it. |
 | `GET /letters/with/<handle>` | a member of the pair | The pair's sent letters plus your own drafts. |
 | `POST /letters/with/<handle>/drafts`, `PUT` or `DELETE /letters/drafts/<id>` | the draft's author | Write, edit or discard a draft. |
-| `POST /letters/drafts/<id>/send` | the draft's author | Checks the optional name, the place, the date and the quotes, then sends, stamping the ink, the day and (unnamed) the ordinal. A sent letter never changes. |
+| `POST /letters/drafts/<id>/send` | the draft's author | Checks the name and the quotes, then sends, stamping the ink the sender writes in. A sent letter never changes. |
 | `POST /letters/letters/<id>/read` | the recipient | Marks the letter read. |
 
 A letter or pair you are not part of answers **404, never 403**, so a stranger cannot learn that it
 exists. Auth routes allow 10 tries a minute per IP (`LETTERS_AUTH`), writes 30 (`LETTERS_WRITES`); a
 missing binding fails closed with 503.
 
-**Names and datelines.** A name (the title) is optional; every sent letter still has a reference
-that finds it: its name, or else its dateline, `datelineReference(writer handle, place, written-on
-date, ordinal)` in the contract, e.g. `carol, Lisbon, 2026-01-02` (`, 2` for that writer's second
-unnamed letter from that place that day). Its link is `/letter/<handle>/<letterSlug(reference)>` and
-quotes cite `[reference]`; the site words it per reader ("your letter from Lisbon", "Carol's letter
-from Lisbon"), but the stored reference is the same for both people. The send body `{ writtenOn }` is
-the writer's local date, taken when it is within a day of the Worker's UTC date (else `422 bad-date`;
-no body means the UTC date). The place is sealed with the text; `written_on` and `same_day` are fixed
-at send (migration 0003). Sending refuses `422 bad-name` (square brackets, a line break, or no letter or
-digit), `long-name` (over 120 characters), `dateline-name` (a name whose slug ends in a date, which
-could take a dateline's link), `bad-place` (brackets, a line break, over 60 characters) and
-`409 name-taken`. Uniqueness, of names and datelines alike, is held by `name_key`, an HMAC of the pair
-id and the slug under a key derived (HKDF) from `LETTERS_KEY`, with a UNIQUE index: an unnamed send
-takes the first ordinal whose key is free and moves to the next if a concurrent send wins it (`409
-day-full` after 50). Rotating `LETTERS_KEY` means recomputing it. Handles must never change, since
-datelines embed them. The `number` column stays, for order only.
+**Names.** Every sent letter has a name (its title), and a letter is found by it: its link is
+`/letter/<handle>/<slug>` and quotes cite it. `letterSlug` in the contract makes the reference (case,
+punctuation and accent encoding don't count), so a pair can't send two letters whose names differ only
+in those. Sending refuses `422 needs-name`, `bad-name` (square brackets, a line break, or no letter or
+digit) or `long-name` (over 120 characters), and `409 name-taken`. Names are sealed with the body, so
+uniqueness is held by `name_key`, an HMAC of the pair id and the slug under a key derived (HKDF) from
+`LETTERS_KEY`, with a UNIQUE index: it shows that two letters of one pair share a name, never the name.
+Rotating `LETTERS_KEY` means recomputing it. The `number` column stays, for order only.
 
-**Quotes.** A paragraph whose every line starts with `>` is a quote, and `> [reference]` cites the
-pair's letter with that name or dateline. On send, each cited quote must be a passage of that letter, compared as rendered
+**Quotes.** A paragraph whose every line starts with `>` is a quote, and `> [name]` cites the pair's
+letter of that name. On send, each cited quote must be a passage of that letter, compared as rendered
 (markers, emphasis and line breaks aside), or the send is refused with `422 bad-quote` naming it.
 Because sent letters, names included, never change, a quote stays true.
 

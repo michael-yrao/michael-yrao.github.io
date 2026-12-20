@@ -6,13 +6,11 @@ import { bearerToken, failure, fetchUser, isRecord, type FetchImpl, type HeaderM
 import { gateOrigin, preflight, type PatternSenseEnv } from '../pattern-sense/handler';
 import { backupLetters, type LettersBackupEnv } from './backup';
 import {
-  datelineReference,
   isLetterEnvelope,
   isLetterInk,
   letterNameProblem,
   letterSlug,
   pairInks,
-  placeProblem,
   type CorrespondencesResponse,
   type DraftInput,
   type InviteCreateResponse,
@@ -58,7 +56,6 @@ import {
   passkeysOf,
   releaseInvite,
   sendDraft,
-  type SendOutcome,
   sentLettersNamed,
   setEnvelope,
   sessionAccount,
@@ -586,9 +583,6 @@ async function toLetter(call: Signed, row: LetterRow, authors: ReadonlyMap<strin
     readAt: row.read_at,
     // A sent letter keeps the ink it was sealed in; a draft is still in its author's hand.
     ink: inkOf(row.status === 'sent' ? row.ink : (author?.ink ?? null)),
-    place: text.place,
-    writtenOn: row.written_on,
-    sameDay: row.same_day,
   };
 }
 
@@ -619,12 +613,10 @@ async function handleThread(call: Signed, handle: string): Promise<Response> {
 
 function parseDraft(body: unknown): DraftInput | null {
   if (!isRecord(body)) return null;
-  const { title, body: text, place = '' } = body;
+  const { title, body: text } = body;
   if (typeof title !== 'string' || title.length > MAX_TITLE_CHARS) return null;
   if (typeof text !== 'string' || text.length > MAX_BODY_CHARS) return null;
-  // A page from before places sends none. A bad place is kept in the draft and refused at send.
-  if (typeof place !== 'string' || place.length > MAX_TITLE_CHARS) return null;
-  return { title, body: text, place };
+  return { title, body: text };
 }
 
 async function letterResponse(call: Signed, id: string): Promise<Response> {
@@ -681,50 +673,9 @@ async function quoteRefusal(call: Signed, draft: LetterRow, body: string): Promi
   return null;
 }
 
-const DAY_MS = 86_400_000;
-/** The most unnamed letters one writer can send from one place on one day. */
-const MAX_SAME_DAY = 50;
-
 /**
- * The day a letter was written, by the writer's calendar: the page's `writtenOn` when it is a real
- * date within a day of the Worker's UTC date (time zones run from UTC-12 to UTC+14, so every
- * writer's today is one of those three days); the UTC date when the page sends none; else null.
- */
-function dayOfWriting(body: unknown, nowIso: string): string | null {
-  const today = nowIso.slice(0, 10);
-  const asked = isRecord(body) ? body['writtenOn'] : undefined;
-  if (asked === undefined) return today;
-  if (typeof asked !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(asked)) return null;
-  const day = Date.parse(`${asked}T00:00:00Z`);
-  if (Number.isNaN(day) || new Date(day).toISOString().slice(0, 10) !== asked) return null;
-  return Math.abs(day - Date.parse(`${today}T00:00:00Z`)) <= DAY_MS ? asked : null;
-}
-
-/**
- * Sends an unnamed letter under the first ordinal its dateline hasn't used in the pair. The UNIQUE
- * name_key index is the real guard: a send that loses a race for an ordinal moves on to the next.
- */
-async function sendUnnamed(
-  call: Signed,
-  draft: LetterRow,
-  place: string,
-  sealedIn: { ink: string; writtenOn: string },
-): Promise<SendOutcome> {
-  for (let sameDay = 1; sameDay <= MAX_SAME_DAY; sameDay += 1) {
-    const reference = datelineReference(call.me.handle, place, sealedIn.writtenOn, sameDay);
-    const nameKey = await nameKeyOf(call.key, draft.correspondence_id, letterSlug(reference));
-    if (await nameTaken(call.db, draft.correspondence_id, nameKey)) continue;
-    const outcome = await sendDraft(call.db, draft.id, call.me.id, { nameKey, ...sealedIn, sameDay }, call.nowIso);
-    if (outcome !== 'name-taken') return outcome;
-  }
-  return 'name-taken';
-}
-
-/**
- * Sends a draft. A name is optional; one it has must be free in the pair (`name-taken` 409) and
- * not shaped like a dateline. Without one the letter is called by its dateline, made unique by an
- * ordinal. It also needs a sayable place, a body, a believable `writtenOn`, and quotes that are
- * real passages of the letters they cite.
+ * Sends a draft. It needs a name the pair hasn't used (`needs-name`/`bad-name`/`long-name` 422,
+ * `name-taken` 409), a body, and quotes that are real passages of the letters they name.
  */
 async function handleSend(call: Signed, id: string): Promise<Response> {
   const refusal = await limit(call, call.env.LETTERS_WRITES);
@@ -734,16 +685,9 @@ async function handleSend(call: Signed, id: string): Promise<Response> {
   const text = await openLetter(call.key, draft.sealed);
   const nameProblem = letterNameProblem(text.title);
   if (nameProblem !== null) return failure(HTTP_UNPROCESSABLE, nameProblem, call.cors);
-  const badPlace = placeProblem(text.place);
-  if (badPlace !== null) return failure(HTTP_UNPROCESSABLE, badPlace, call.cors);
   if (text.body.trim() === '') return failure(HTTP_UNPROCESSABLE, 'empty-letter', call.cors);
-  const writtenOn = dayOfWriting(await parseJson(call.request), call.nowIso);
-  if (writtenOn === null) return failure(HTTP_UNPROCESSABLE, 'bad-date', call.cors);
-  const name = text.title.trim();
-  const nameKey = name === '' ? null : await nameKeyOf(call.key, draft.correspondence_id, letterSlug(name));
-  if (nameKey !== null && (await nameTaken(call.db, draft.correspondence_id, nameKey))) {
-    return failure(HTTP_CONFLICT, 'name-taken', call.cors);
-  }
+  const nameKey = await nameKeyOf(call.key, draft.correspondence_id, letterSlug(text.title));
+  if (await nameTaken(call.db, draft.correspondence_id, nameKey)) return failure(HTTP_CONFLICT, 'name-taken', call.cors);
   const badQuote = await quoteRefusal(call, draft, text.body);
   if (badQuote !== null) return badQuote;
   // Sealed in the ink the sender writes in with this person now, picked or chosen, so it never changes later.
@@ -753,11 +697,8 @@ async function handleSend(call: Signed, id: string): Promise<Response> {
     { handle: call.me.handle, ink: inkOf(call.me.ink) },
     { handle: pair.other_handle, ink: inkOf(pair.other_ink) },
   ).me;
-  const outcome =
-    nameKey === null
-      ? await sendUnnamed(call, draft, text.place, { ink, writtenOn })
-      : await sendDraft(call.db, id, call.me.id, { nameKey, ink, writtenOn, sameDay: null }, call.nowIso);
-  if (outcome === 'name-taken') return failure(HTTP_CONFLICT, nameKey === null ? 'day-full' : 'name-taken', call.cors);
+  const outcome = await sendDraft(call.db, id, call.me.id, { nameKey, ink }, call.nowIso);
+  if (outcome === 'name-taken') return failure(HTTP_CONFLICT, 'name-taken', call.cors);
   if (outcome === 'not-found') return notFound(call.cors);
   scheduleBackup(call);
   return letterResponse(call, id);

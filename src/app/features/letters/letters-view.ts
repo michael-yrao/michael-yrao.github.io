@@ -3,13 +3,10 @@ import {
   LetterInk,
   LetterNameProblem,
   LetterPerson,
-  datelineReference,
   inkPickedFor,
   letterNameProblem,
-  letterReference,
   letterSlug,
   pairInks,
-  placeProblem,
 } from './letters-contract';
 
 export const STATUS_UNPROCESSABLE = 422;
@@ -17,26 +14,25 @@ export const STATUS_CONFLICT = 409;
 export const STATUS_FORBIDDEN = 403;
 export const STATUS_TOO_MANY = 429;
 
-/** A draft's heading: its name, or `Unnamed draft`; a sent letter is headed by `referenceWords`. */
+/** A letter's heading: its name, or `Unnamed draft` for a draft that has none yet. */
 export function letterLabel(letter: Pick<Letter, 'title'>): string {
   return letter.title.trim() === '' ? 'Unnamed draft' : letter.title.trim();
 }
 
-/** The last segment of a sent letter's link: its name, or its dateline, as a slug. */
-export function letterPath(letter: Letter): string {
-  return letterSlug(letterReference(letter));
+/** The last segment of a sent letter's link: its name as a reference (see `letterSlug`). */
+export function letterPath(letter: Pick<Letter, 'title'>): string {
+  return letterSlug(letter.title);
 }
 
-/** The sent letter a link names; the link is read as a reference too, so `The-Lake` finds "The lake". */
+/** The sent letter a link names; the link is read as a name too, so `The-Lake` finds "The lake". */
 export function letterNamed(letters: readonly Letter[], name: string): Letter | null {
   const slug = letterSlug(name);
   if (slug === '') return null;
-  return letters.find((letter) => letter.status === 'sent' && letterPath(letter) === slug) ?? null;
+  return letters.find((letter) => letter.status === 'sent' && letterSlug(letter.title) === slug) ?? null;
 }
 
-/** Why the seal's optional name can't be used, in words; null when it can (no name is fine). */
+/** Why the composer's name can't be sealed, in words; null when it can. A name the pair has used counts. */
 export function nameRefusal(name: string, letters: readonly Letter[]): string | null {
-  if (name.trim() === '') return null;
   const problem = letterNameProblem(name);
   if (problem !== null) return NAME_MESSAGES[problem];
   return letterNamed(letters, name) === null ? null : NAME_TAKEN;
@@ -44,111 +40,10 @@ export function nameRefusal(name: string, letters: readonly Letter[]): string | 
 
 export const NAME_TAKEN = 'One of your letters already has this name. Letters are found by name, so give it its own.';
 export const NAME_MESSAGES: Readonly<Record<LetterNameProblem, string>> = {
+  'needs-name': 'Name this letter before sealing it. A reply quotes it by name.',
   'bad-name': 'A name needs a letter or a number in it, and no square brackets.',
   'long-name': 'Keep the name shorter: it goes on every quote of this letter.',
-  'dateline-name': 'A name can\'t end in a date: that is how letters without a name are known.',
 };
-export const PLACE_REFUSAL = 'Keep the place short, on one line, and without square brackets.';
-export const DATE_REFUSAL = "Your device's date is more than a day from today's. Check its clock, then seal it again.";
-export const DAY_FULL = 'That is a great many letters from one place in one day. Give this one a name.';
-
-/** Why a place can't go on the dateline, in words; null when it can. */
-export function placeRefusal(place: string): string | null {
-  return placeProblem(place) === null ? null : PLACE_REFUSAL;
-}
-
-/** A date as YYYY-MM-DD by this device's calendar: the day a letter is written on, as its writer sees it. */
-export function localDateOf(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-/** A calendar day as a local Date at noon, so no time zone can move it to the day before or after. */
-function noonOf(day: string): Date {
-  return new Date(`${day}T12:00:00`);
-}
-
-/** The day a letter was written by its writer's calendar; for one sent before datelines, its sending day here. */
-function dayWritten(letter: Letter): string {
-  return letter.writtenOn ?? localDateOf(new Date(letter.sentAt ?? letter.createdAt));
-}
-
-/** A dateline's day in words: `January 2`, with the year when it isn't this year's. */
-export function dayWords(day: string, now: Date = new Date()): string {
-  const date = noonOf(day);
-  const year = date.getFullYear() === now.getFullYear() ? undefined : 'numeric';
-  return date.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year });
-}
-
-/** The top of a letter: `Lisbon, Friday, January 2, 2026`, or just the long date with no place. */
-export function datelineOf(letter: Letter): string {
-  const day = noonOf(dayWritten(letter)).toLocaleDateString(undefined, {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  });
-  const place = letter.place.trim();
-  return place === '' ? day : `${place}, ${day}`;
-}
-
-const ORDINALS = ['', '', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
-
-function ordinalOf(sameDay: number | null): string {
-  if (sameDay === null || sameDay < 2) return '';
-  return `${ORDINALS[sameDay] ?? `${sameDay}th`} `;
-}
-
-/**
- * How a sent letter is called, worded for the person reading: its name when it has one, else its
- * dateline from where the reader sits, "your letter from Lisbon, January 2" for their own and
- * "Carol's second letter from Lisbon, January 2" for the other person's. The stored reference
- * (`letterReference`) is the same for both; only these words change with the reader. No pronouns:
- * "your" or the writer's name.
- */
-export function referenceWords(letter: Letter, me: LetterPerson, other: LetterPerson, now: Date = new Date()): string {
-  const name = letter.title.trim();
-  if (name !== '') return name;
-  const whose = letter.author === me.handle ? 'your' : `${other.displayName}\u2019s`;
-  return `${whose} ${ordinalOf(letter.sameDay)}letter ${whereAndWhen(letter, now)}`;
-}
-
-/** `from Lisbon, January 2`, or `of January 2` with no place. */
-function whereAndWhen(letter: Letter, now: Date): string {
-  const place = letter.place.trim();
-  const day = dayWords(dayWritten(letter), now);
-  return place === '' ? `of ${day}` : `from ${place}, ${day}`;
-}
-
-/** A slip's top line: `Lisbon · January 2`, and `· second letter` when one place gave two that day. */
-export function slipHeadOf(letter: Letter, now: Date = new Date()): string {
-  const parts = [letter.place.trim(), dayWords(dayWritten(letter), now), ordinalOf(letter.sameDay).trim()];
-  return parts.filter((part) => part !== '').join(' · ') + (ordinalOf(letter.sameDay) === '' ? '' : ' letter');
-}
-
-/** A quote's caption after "Carol wrote,": `in Pears`, or `in the second letter from Lisbon, January 2`. */
-export function citedWords(letter: Letter, now: Date = new Date()): string {
-  const name = letter.title.trim();
-  if (name !== '') return name;
-  return `the ${ordinalOf(letter.sameDay)}letter ${whereAndWhen(letter, now)}`;
-}
-
-/** With its first letter capitalized, for words that open a heading or a sentence. */
-export function capitalized(words: string): string {
-  return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-/**
- * What an unnamed letter sealed now would be called, by the Worker's rule: the first ordinal its
- * dateline hasn't used among the pair's sent letters. A letter sealed at the same moment from the
- * other tab can still take it; the Worker then gives this one the next.
- */
-export function nextDateline(letters: readonly Letter[], me: string, place: string, writtenOn: string): { reference: string; sameDay: number } {
-  const taken = new Set(letters.filter((letter) => letter.status === 'sent').map(letterPath));
-  let sameDay = 1;
-  while (taken.has(letterSlug(datelineReference(me, place, writtenOn, sameDay)))) sameDay += 1;
-  return { reference: datelineReference(me, place, writtenOn, sameDay), sameDay };
-}
 
 /** The sent letters newest first, for the thread's list. */
 export function newestFirst(letters: readonly Letter[]): Letter[] {

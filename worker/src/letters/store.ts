@@ -37,8 +37,6 @@ export interface LetterRow {
   readonly read_at: string | null;
   readonly ink: string | null;
   readonly name_key: string | null;
-  readonly written_on: string | null;
-  readonly same_day: number | null;
 }
 
 export interface PasskeyRow {
@@ -297,18 +295,17 @@ export async function sendDraft(
   db: D1Database,
   id: string,
   authorId: string,
-  sealedIn: { nameKey: string; ink: string; writtenOn: string; sameDay: number | null },
+  sealedIn: { nameKey: string; ink: string },
   nowIso: string,
 ): Promise<SendOutcome> {
   try {
     const result = await db
       .prepare(
         `UPDATE letters SET status = 'sent', sent_at = ?1, updated_at = ?1, name_key = ?4, ink = ?5,
-           written_on = ?6, same_day = ?7,
            number = (SELECT coalesce(max(number), 0) + 1 FROM letters peer WHERE peer.correspondence_id = letters.correspondence_id)
          WHERE id = ?2 AND author_id = ?3 AND status = 'draft'`,
       )
-      .bind(nowIso, id, authorId, sealedIn.nameKey, sealedIn.ink, sealedIn.writtenOn, sealedIn.sameDay)
+      .bind(nowIso, id, authorId, sealedIn.nameKey, sealedIn.ink)
       .run();
     return result.meta.changes > 0 ? 'sent' : 'not-found';
   } catch (error) {

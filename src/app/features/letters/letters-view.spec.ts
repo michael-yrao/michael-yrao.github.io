@@ -1,16 +1,8 @@
-import { Letter, datelineReference, letterNameProblem, letterReference, letterSlug, placeProblem } from './letters-contract';
+import { Letter, letterNameProblem, letterSlug } from './letters-contract';
 import {
   INKS,
   NAME_MESSAGES,
   NAME_TAKEN,
-  capitalized,
-  citedWords,
-  datelineOf,
-  dayWords,
-  localDateOf,
-  nextDateline,
-  referenceWords,
-  slipHeadOf,
   inkNamed,
   inkOfHandle,
   draftsOf,
@@ -44,9 +36,6 @@ function letter(overrides: Partial<Letter>): Letter {
     sentAt: '2026-12-01T00:00:00Z',
     readAt: null,
     ink: null,
-    place: '',
-    writtenOn: '2026-12-01',
-    sameDay: null,
     ...overrides,
   };
 }
@@ -61,7 +50,7 @@ describe('letters view helpers', () => {
     expect(letterSlug('The Lake, in March!')).toBe('the-lake-in-march');
     expect(letterSlug('Cafe\u0301 au lait')).toBe(letterSlug('Café au lait'));
     expect(letterSlug('Ça va? 2026')).toBe('ça-va-2026');
-    expect(letterPath(letter({ title: 'Pears & plums' }))).toBe('pears-plums');
+    expect(letterPath({ title: 'Pears & plums' })).toBe('pears-plums');
   });
 
   it('finds the letter a link names, read as a name too', () => {
@@ -72,66 +61,15 @@ describe('letters view helpers', () => {
     expect(letterNamed(letters, '')).toBeNull();
   });
 
-  it('takes no name, but refuses one a letter could not be found or quoted by, one shaped like a dateline, or one the pair has used', () => {
-    expect(letterNameProblem('  ')).toBeNull();
+  it('refuses a name a letter could not be found or quoted by, or one the pair has used', () => {
+    expect(letterNameProblem('  ')).toBe('needs-name');
     expect(letterNameProblem('See [1]')).toBe('bad-name');
     expect(letterNameProblem('?!')).toBe('bad-name');
     expect(letterNameProblem('x'.repeat(121))).toBe('long-name');
-    expect(letterNameProblem('Lisbon, 2026-01-02')).toBe('dateline-name');
-    expect(letterNameProblem('Lisbon 2026.01.02 2')).toBe('dateline-name');
-    expect(letterNameProblem('Summer of 2026')).toBeNull();
     const letters = [letter({ title: 'The lake' })];
-    expect(nameRefusal('', letters)).toBeNull();
-    expect(nameRefusal('Notes 2026-01-02', letters)).toBe(NAME_MESSAGES['dateline-name']);
+    expect(nameRefusal('', letters)).toBe(NAME_MESSAGES['needs-name']);
     expect(nameRefusal('the LAKE.', letters)).toBe(NAME_TAKEN);
     expect(nameRefusal('The river', letters)).toBeNull();
-  });
-
-  it('calls an unnamed letter by its dateline: one neutral reference, worded for whoever reads it', () => {
-    const carol = { handle: 'carol', displayName: 'Carol', ink: null };
-    const hers = letter({ author: 'carol', place: 'Lisbon', writtenOn: '2026-01-02', sameDay: 1 });
-    expect(letterReference(hers)).toBe('carol, Lisbon, 2026-01-02');
-    expect(letterPath(hers)).toBe('carol-lisbon-2026-01-02');
-    const day = dayWords('2026-01-02', new Date('2026-06-01T12:00:00'));
-    const now = new Date('2026-06-01T12:00:00');
-    expect(referenceWords(hers, ME, carol, now)).toBe(`Carol\u2019s letter from Lisbon, ${day}`);
-    expect(referenceWords(hers, carol, ME, now)).toBe(`your letter from Lisbon, ${day}`);
-    expect(citedWords(hers, now)).toBe(`the letter from Lisbon, ${day}`);
-    // The second from one place on one day says so; no place reads "of"; a name is just the name.
-    const second = { ...hers, sameDay: 2 };
-    expect(letterReference(second)).toBe('carol, Lisbon, 2026-01-02, 2');
-    expect(referenceWords(second, ME, carol, now)).toBe(`Carol\u2019s second letter from Lisbon, ${day}`);
-    expect(capitalized(referenceWords({ ...hers, place: '' }, carol, ME, now))).toBe(`Your letter of ${day}`);
-    expect(referenceWords({ ...hers, title: 'Pears' }, ME, carol, now)).toBe('Pears');
-    // Another year shows its year.
-    expect(dayWords('2025-01-02', now)).toMatch(/2025/);
-    expect(dayWords('2026-01-02', now)).not.toMatch(/2026/);
-    expect(datelineOf(hers)).toMatch(/^Lisbon, Friday, /);
-    expect(slipHeadOf(hers, now)).toBe(`Lisbon · ${day}`);
-    expect(slipHeadOf(second, now)).toBe(`Lisbon · ${day} · second letter`);
-    expect(slipHeadOf({ ...hers, place: '' }, now)).toBe(day);
-    // A comma in a place is harmless: the reference is only ever slugged.
-    expect(letterSlug(datelineReference('carol', 'Portland, Oregon', '2026-01-02', 1))).toBe('carol-portland-oregon-2026-01-02');
-  });
-
-  it('works out the ordinal a letter sealed now would get, by the Worker\'s rule', () => {
-    const letters = [
-      letter({ author: 'michael', place: 'Leeds', writtenOn: '2026-12-20', sameDay: 1 }),
-      letter({ author: 'michael', place: 'leeds', writtenOn: '2026-12-20', sameDay: 2 }),
-      letter({ author: 'carol', place: 'Leeds', writtenOn: '2026-12-20', sameDay: 1 }),
-      letter({ author: 'michael', place: 'Leeds', writtenOn: '2026-12-20', sameDay: 3, status: 'draft' }),
-    ];
-    expect(nextDateline(letters, 'michael', 'Leeds', '2026-12-20')).toEqual({ reference: 'michael, Leeds, 2026-12-20, 3', sameDay: 3 });
-    expect(nextDateline(letters, 'michael', 'York', '2026-12-20').sameDay).toBe(1);
-    expect(nextDateline(letters, 'carol', 'Leeds', '2026-12-20').sameDay).toBe(2);
-  });
-
-  it('refuses a place that would break a quote, and dates by the local calendar', () => {
-    expect(placeProblem('Lisbon')).toBeNull();
-    expect(placeProblem('')).toBeNull();
-    expect(placeProblem('Lisbon [old town]')).toBe('bad-place');
-    expect(placeProblem('x'.repeat(61))).toBe('bad-place');
-    expect(localDateOf(new Date(2026, 0, 2, 23, 59))).toBe('2026-01-02');
   });
 
   it('lists sent letters newest first, drafts apart, and finds the neighbours of a letter', () => {

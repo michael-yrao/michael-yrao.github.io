@@ -18,7 +18,8 @@
 }
 
 .aside,
-.back {
+.back,
+.turn__link {
   @include letters.aside-link;
 }
 
@@ -255,6 +256,37 @@
   font-size: 0.95rem;
   font-style: italic;
   text-align: center;
+}
+
+.turn {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 2rem;
+
+  &__link {
+    justify-self: start;
+    color: var(--desk-text);
+    font-style: normal;
+    text-align: left;
+    text-decoration: none;
+
+    &--next {
+      justify-self: end;
+      text-align: right;
+    }
+
+    &:hover .turn__who {
+      color: var(--desk-text);
+    }
+  }
+
+  &__who {
+    @include letters.small-caps;
+    display: block;
+    color: var(--desk-muted);
+  }
 }
 
 // ---- the thread: letters laid out in the order they were written, the waits between them ----
