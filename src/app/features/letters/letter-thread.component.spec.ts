@@ -190,7 +190,7 @@ describe('LetterThreadComponent', () => {
     // The question opens over the page, not on it.
     const dialog = page.element.querySelector<HTMLDialogElement>('dialog.seal-dialog');
     expect(dialog?.open).toBe(true);
-    expect(dialog?.textContent?.replace(/\s+/g, ' ')).toContain(`It will be known as ${dated}.`);
+    expect(dialog?.textContent?.replace(/\s+/g, ' ')).toContain(`Seal and send “${dated}” to Alice?`);
     expect(dialog?.querySelector<HTMLInputElement>('input')?.placeholder).toBe(dated);
 
     // A name the pair has used is refused, and the question stays open to change it.

@@ -219,7 +219,10 @@
         <dialog #sealDialog class="seal-dialog" aria-labelledby="seal-title" (close)="onSealClosed()">
           @if (confirming() === 'seal') {
             <form class="seal-dialog__form" (submit)="$event.preventDefault(); send()">
-              <h2 id="seal-title" class="seal-dialog__title">Seal and send to {{ t.with.displayName }}?</h2>
+              <h2 id="seal-title" class="seal-dialog__title">
+                Seal and send <span class="seal-dialog__known">“{{ draft.title.trim() || datedNameNow() }}”</span> to
+                {{ t.with.displayName }}?
+              </h2>
               <p class="seal-dialog__note">A sealed letter can't be changed.</p>
               <label class="seal-dialog__name">
                 <span>Name (optional)</span>
@@ -227,15 +230,11 @@
                   class="writing__title"
                   type="text"
                   maxlength="120"
-                  aria-describedby="seal-known"
                   [placeholder]="datedNameNow()"
                   [value]="draft.title"
                   (input)="onType('title', $any($event.target).value)"
                 />
               </label>
-              <p id="seal-known" class="seal-dialog__note">
-                It will be known as <span class="seal-dialog__known">{{ draft.title.trim() || datedNameNow() }}</span>.
-              </p>
               @if (error() !== '') {
                 <p class="error writing__error" role="alert">{{ error() }}</p>
               }

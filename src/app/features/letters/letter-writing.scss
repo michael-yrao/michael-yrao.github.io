@@ -202,9 +202,9 @@
     }
   }
 
+  // The name in the question: a long one wraps anywhere rather than
+  // pushing the dialog wider than the screen.
   &__known {
-    color: var(--ink-me);
-    font-style: normal;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 }
