@@ -189,6 +189,8 @@ AES-256-GCM at rest, an encrypted snapshot in a private backup repo. Rules that 
 - A letter or pair the caller isn't in answers 404, never 403. Every letter query in `store.ts` is scoped to the caller's pairs; keep it that way.
 - `LETTERS_OPEN_INVITES` (wrangler vars) is the switch from owner-only invites to anyone inviting. It is `"false"` until the owner decides otherwise.
 - The site's markup parser is shared (`src/app/shared/markup/blocks.ts`); quotes are opt-in (`{ quotes: true }`), off for the diary.
+- Letters are their own world so they can move off this site: `app.component` hides the site bar and footer on `/letter*`, every page sits inside `LettersDeskComponent` (fonts, colours, the signed-in bar), and `_letters.scss` reads none of the site's theme tokens. Keep new letters styling on the `--desk`/`--paper`/`--ink*` properties, not `--color-*`.
+- Each person writes in one ink (`inksOf` in `letters-view.ts`, the same two colours on both sides of a pair); a quote keeps the ink of the letter it came from.
 
 ## Lint & test
 

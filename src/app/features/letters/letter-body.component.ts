@@ -4,6 +4,9 @@ import { RouterLink } from '@angular/router';
 
 import { MarkupBlock, blocksOf } from '../../shared/markup/blocks';
 
+/** Who wrote a letter that may be quoted, and in which ink: a quote keeps its writer's hand. */
+export interface QuoteSource { name: string; color: string }
+
 /** A letter body rendered from its markup: text nodes only, quotes captioned with a link to the letter they cite. */
 @Component({
   selector: 'app-letter-body',
@@ -35,7 +38,7 @@ import { MarkupBlock, blocksOf } from '../../shared/markup/blocks';
           </ul>
         }
         @case ('quote') {
-          <figure class="body__quote">
+          <figure class="body__quote" [style.--quote-ink]="block.source === null ? null : sources().get(block.source)?.color">
             <blockquote>
               @for (line of block.lines; track $index) {
                 <p><ng-container *ngTemplateOutlet="spansTpl; context: { $implicit: line }" /></p>
@@ -43,7 +46,7 @@ import { MarkupBlock, blocksOf } from '../../shared/markup/blocks';
             </blockquote>
             @if (block.source !== null) {
               <figcaption>
-                <a [routerLink]="['/letter', person(), block.source]">from letter {{ block.source }}</a>
+                <a [routerLink]="['/letter', person(), block.source]">{{ captionOf(block.source) }}</a>
               </figcaption>
             }
           </figure>
@@ -59,8 +62,15 @@ export class LetterBodyComponent {
   readonly body = input.required<string>();
   /** The other person's handle: quote captions link into this pair's letters. */
   readonly person = input.required<string>();
+  /** The pair's sent letters by number, for the caption and ink of each quote. */
+  readonly sources = input<ReadonlyMap<number, QuoteSource>>(new Map());
 
   readonly blocks = computed(() => blocksOf(this.body(), { quotes: true }));
+
+  captionOf(number: number): string {
+    const source = this.sources().get(number);
+    return source === undefined ? `from letter ${number}` : `${source.name} wrote, in letter ${number}`;
+  }
 
   paragraphSpans(block: MarkupBlock) {
     return block.kind === 'paragraph' ? block.spans : [];

@@ -13,14 +13,14 @@ import {
   untracked,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { Meta } from '@angular/platform-browser';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 
 import { quoteMarkup } from '../../shared/markup/blocks';
 import { TouchPoint, swipeDirection } from '../../shared/utils/swipe';
-import { LetterBodyComponent } from './letter-body.component';
+import { LetterBodyComponent, QuoteSource } from './letter-body.component';
 import { Letter, LetterResponse, ThreadResponse } from './letters-contract';
+import { LettersDeskComponent } from './letters-desk.component';
 import { LettersSessionService } from './letters-session.service';
 import {
   STATUS_TOO_MANY,
@@ -28,22 +28,35 @@ import {
   authorName,
   dateOf,
   draftsOf,
+  excerptOf,
+  initialOf,
+  inksOf,
   insertQuote,
   isUnread,
   letterLabel,
   lettersBeside,
+  longDateOf,
   newestFirst,
+  timeBetween,
 } from './letters-view';
 
-const ROBOTS_META = { name: 'robots', content: 'noindex, nofollow' };
 const TYPING_TAGS: ReadonlySet<string> = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
 const STATUS_NOT_FOUND = 404;
+/** A pause in typing this long keeps the draft on the desk (the Worker allows 30 writes a minute). */
+const AUTOSAVE_MS = 2500;
+/** How long the fold-and-seal plays before the sent letter opens. */
+const SEALING_MS = 1100;
+/** Room above a selection for the Quote button, and the button's half width, in px. */
+const PILL_RISE = 52;
+const PILL_HALF = 120;
+/** The thread scrolls to its newest letter only when there are more than this many. */
+const SCROLL_AFTER = 3;
 
 const MESSAGE_NOT_FOUND = 'No letters with this person.';
 const MESSAGE_UNREACHABLE = "Couldn't reach the server.";
-const MESSAGE_SAVE_FAILED = "Couldn't save.";
-const MESSAGE_TOO_MANY = 'Too many saves. Wait a minute.';
-const MESSAGE_EMPTY = 'Write something before sending.';
+const MESSAGE_SAVE_FAILED = "Couldn't keep it. Your words are still here.";
+const MESSAGE_TOO_MANY = 'Too many saves at once. Wait a minute.';
+const MESSAGE_EMPTY = 'Write something before sealing it.';
 
 /** The send refusal as words: a quote that is not in the letter it cites names that letter. */
 async function sendFailure(response: Response): Promise<string> {
@@ -59,25 +72,35 @@ async function sendFailure(response: Response): Promise<string> {
   return MESSAGE_SAVE_FAILED;
 }
 
-/** The composer's working copy; `id` is null until the draft is first saved. */
+function timeOf(date: Date): string {
+  return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+/** True when the reader asked for less motion: no seal breaking, no folding. */
+function prefersStillness(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** The composer's working copy; `id` is null until the draft is first kept. */
 interface Composer { id: string | null; title: string; body: string }
 
 @Component({
   selector: 'app-letter-thread',
-  imports: [RouterLink, LetterBodyComponent],
+  imports: [RouterLink, LetterBodyComponent, LettersDeskComponent],
   templateUrl: './letter-thread.component.html',
-  styleUrls: ['./letter-thread.component.scss'],
+  styleUrls: ['./letter-thread.component.scss', './letter-writing.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '(document:keydown)': 'onShortcut($event)',
     '(document:selectionchange)': 'onSelectionChange()',
+    '(window:scroll)': 'placePill()',
+    '(window:resize)': 'placePill()',
   },
 })
 export class LetterThreadComponent implements OnInit {
   readonly letters = inject(LettersSessionService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
-  private readonly meta = inject(Meta);
   private readonly destroyRef = inject(DestroyRef);
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -97,17 +120,68 @@ export class LetterThreadComponent implements OnInit {
   readonly isKeyOpen = signal(false);
   /** The text last selected inside the open letter, ready to quote. */
   readonly selection = signal('');
+  /** Where the Quote button floats (viewport px), or null to leave it in the page's flow. */
+  readonly pill = signal<{ top: number; left: number } | null>(null);
+  /** The letter whose seal was broken by opening it just now: the seal plays its breaking once. */
+  readonly brokenSeal = signal<string | null>(null);
+  /** The question the composer is asking before an action that can't be undone. */
+  readonly confirming = signal<'seal' | 'tear' | null>(null);
+  readonly isSealing = signal(false);
+  private readonly isSaving = signal(false);
+  private readonly isDirty = signal(false);
+  private readonly keptAt = signal<Date | null>(null);
 
   readonly sent = computed(() => newestFirst(this.thread()?.letters ?? []));
+  readonly chronological = computed(() => [...this.sent()].reverse());
   readonly drafts = computed(() => draftsOf(this.thread()?.letters ?? []));
-  /** The open letter: the sent one numbered in the URL; null shows the list. */
+  /** The open letter: the sent one numbered in the URL; null shows the thread. */
   readonly open = computed(() => this.sent().find((letter) => letter.number === this.number()) ?? null);
+  private readonly openId = computed(() => this.open()?.id ?? null);
   readonly beside = computed(() => lettersBeside(this.thread()?.letters ?? [], this.number()));
+  readonly inks = computed(() => {
+    const thread = this.thread();
+    return inksOf(thread?.me.handle ?? '', thread?.with.handle ?? '');
+  });
+  /** Each sent letter by number: who wrote it ("You" or their name) and in which ink, for quotes of it. */
+  readonly sources = computed(() => {
+    const sources = new Map<number, QuoteSource>();
+    const thread = this.thread();
+    if (thread === null) return sources;
+    const { me, other } = this.inks();
+    for (const letter of this.sent()) {
+      if (letter.number === null) continue;
+      const isMine = letter.author === thread.me.handle;
+      sources.set(letter.number, { name: isMine ? 'You' : thread.with.displayName, color: isMine ? me.color : other.color });
+    }
+    return sources;
+  });
+  readonly pairLine = computed(() => {
+    const letters = this.chronological();
+    if (letters.length === 0) return 'Nothing written yet.';
+    const count = letters.length === 1 ? 'One letter' : `${letters.length} letters`;
+    return `${count} since ${dateOf(letters[0].sentAt)}`;
+  });
+  readonly lastIsTheirs = computed(() => {
+    const last = this.sent()[0];
+    return last !== undefined && !this.isMine(last);
+  });
+  readonly status = computed(() => {
+    const kept = this.keptAt();
+    if (this.isSaving()) return 'Keeping it on your desk…';
+    if (kept === null) return this.isDirty() ? 'Not kept yet' : 'It keeps itself on your desk as you write.';
+    return this.isDirty() ? `Kept at ${timeOf(kept)}, still writing` : `Kept on your desk at ${timeOf(kept)}`;
+  });
 
+  readonly today = longDateOf(new Date().toISOString());
   readonly letterLabel = letterLabel;
   readonly dateOf = dateOf;
+  readonly longDateOf = longDateOf;
+  readonly excerptOf = excerptOf;
+  readonly initialOf = initialOf;
   private touchStart: TouchPoint | null = null;
   private loadedFor = '';
+  private autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private saving: Promise<Letter | null> | null = null;
 
   constructor() {
     effect(() => {
@@ -117,18 +191,20 @@ export class LetterThreadComponent implements OnInit {
         if (session !== null && person !== this.loadedFor) void this.load(person);
       });
     });
+    // Only a different letter resets the selection: a draft kept in the background must not drop it.
     effect(() => {
-      const letter = this.open();
+      const id = this.openId();
       untracked(() => {
         this.selection.set('');
-        if (letter !== null) void this.markRead(letter);
+        this.pill.set(null);
+        const letter = this.open();
+        if (id !== null && letter !== null) void this.markRead(letter);
       });
     });
+    this.destroyRef.onDestroy(() => this.cancelAutosave());
   }
 
   ngOnInit(): void {
-    const tag = this.meta.addTag(ROBOTS_META);
-    this.destroyRef.onDestroy(() => tag && this.meta.removeTagElement(tag));
     void this.letters.ensure().then((isSignedIn) => this.isSignedOut.set(!isSignedIn));
   }
 
@@ -137,39 +213,67 @@ export class LetterThreadComponent implements OnInit {
     return thread === null ? '' : authorName(letter, thread.me, thread.with);
   }
 
+  isMine(letter: Letter): boolean {
+    return letter.author === this.thread()?.me.handle;
+  }
+
   isUnread(letter: Letter): boolean {
     const me = this.thread()?.me;
     return me !== undefined && isUnread(letter, me);
   }
 
+  /** The ink a letter is written in: its author's. */
+  inkOf(letter: Letter): string {
+    return this.isMine(letter) ? this.inks().me.color : this.inks().other.color;
+  }
+
+  /** The wait before letter `index` of the thread, in words. */
+  gapBefore(index: number): string {
+    const letters = this.chronological();
+    const before = letters[index - 1]?.sentAt;
+    const after = letters[index]?.sentAt;
+    return before && after ? timeBetween(before, after) : '';
+  }
+
   // ---- composing ----
 
   write(): void {
-    this.error.set('');
-    this.isKeyOpen.set(false);
-    this.composer.set({ id: null, title: '', body: '' });
-    this.focusBody();
+    this.openComposer({ id: null, title: '', body: '' });
   }
 
   editDraft(draft: Letter): void {
-    this.error.set('');
-    this.isKeyOpen.set(false);
-    this.composer.set({ id: draft.id, title: draft.title, body: draft.body });
-    this.focusBody();
+    this.openComposer({ id: draft.id, title: draft.title, body: draft.body });
+    this.keptAt.set(new Date(draft.updatedAt));
   }
 
   closeComposer(): void {
+    this.cancelAutosave();
     this.composer.set(null);
     this.isKeyOpen.set(false);
+    this.confirming.set(null);
+  }
+
+  /** Keeps any unkept words, then puts the sheet away; it waits under "On your desk". */
+  async putAway(): Promise<void> {
+    const draft = this.composer();
+    if (draft === null) return;
+    const hasWords = draft.body.trim() !== '' || draft.title.trim() !== '';
+    if (this.isDirty() && (hasWords || draft.id !== null)) {
+      const kept = await this.saveDraft();
+      if (kept === null) return;
+    }
+    this.closeComposer();
   }
 
   toggleKey(): void {
     this.isKeyOpen.update((isOpen) => !isOpen);
   }
 
-  /** Keeps the composer's copy current, so a quote or a route change never loses typing. */
+  /** Keeps the composer's copy current, so a quote or a route change never loses typing, and schedules a keep. */
   onType(field: 'title' | 'body', value: string): void {
     this.composer.update((draft) => (draft === null ? null : { ...draft, [field]: value }));
+    this.isDirty.set(true);
+    this.scheduleAutosave();
   }
 
   autosize(textarea: HTMLTextAreaElement): void {
@@ -189,43 +293,70 @@ export class LetterThreadComponent implements OnInit {
     const caret = textarea?.selectionStart ?? current.body.length;
     const placed = insertQuote(current.body, caret, quote);
     this.composer.set({ ...current, body: placed.body });
+    this.isDirty.set(true);
+    this.scheduleAutosave();
     this.selection.set('');
+    this.pill.set(null);
     window.getSelection()?.removeAllRanges();
     this.focusBody(placed.caret);
   }
 
+  /** Keeps the draft now; the kept draft, or null with the error shown. */
   async saveDraft(): Promise<Letter | null> {
+    this.cancelAutosave();
+    await this.saving;
     const draft = this.composer();
-    if (draft === null || this.isBusy()) return null;
-    this.isBusy.set(true);
+    if (draft === null) return null;
     this.error.set('');
-    try {
-      return await this.persist(draft);
-    } finally {
-      this.isBusy.set(false);
-    }
+    return this.keep(draft);
   }
 
-  async send(): Promise<void> {
+  /** The first press of Seal & send asks; sending happens on the answer. */
+  askToSeal(): void {
     const draft = this.composer();
-    if (draft === null || this.isBusy()) return;
+    if (draft === null) return;
     if (draft.body.trim() === '') {
       this.error.set(MESSAGE_EMPTY);
       return;
     }
+    this.error.set('');
+    this.confirming.set('seal');
+  }
+
+  async send(): Promise<void> {
+    if (this.composer() === null || this.isBusy()) return;
     this.isBusy.set(true);
+    this.cancelAutosave();
     this.error.set('');
     try {
-      const saved = await this.persist(draft);
+      await this.saving;
+      const draft = this.composer();
+      if (draft === null) return;
+      if (draft.body.trim() === '') {
+        this.error.set(MESSAGE_EMPTY);
+        return;
+      }
+      const saved = await this.keep(draft);
       if (saved === null) return;
       const response = await this.letters.request(`drafts/${saved.id}/send`, { method: 'POST' });
       if (!response.ok) {
+        this.confirming.set(null);
         this.error.set(await sendFailure(response));
         return;
       }
       const sent = ((await response.json()) as LetterResponse).letter;
+      if (!prefersStillness()) {
+        // The sheet folds up to its top edge, where the seal is pressed: bring that edge into view.
+        const sheet = this.host.nativeElement.querySelector('.sheet--writing');
+        if (sheet instanceof HTMLElement && typeof sheet.scrollIntoView === 'function') {
+          sheet.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
+        this.isSealing.set(true);
+        await new Promise((resolve) => setTimeout(resolve, SEALING_MS));
+        this.isSealing.set(false);
+      }
       this.replace(sent);
-      this.composer.set(null);
+      this.closeComposer();
       void this.router.navigate(['/letter', this.person(), sent.number], { replaceUrl: false });
     } catch {
       this.error.set(MESSAGE_UNREACHABLE);
@@ -237,19 +368,22 @@ export class LetterThreadComponent implements OnInit {
   async deleteDraft(): Promise<void> {
     const draft = this.composer();
     if (draft === null || this.isBusy()) return;
-    if (draft.id === null) {
+    this.cancelAutosave();
+    await this.saving;
+    const id = this.composer()?.id ?? null;
+    if (id === null) {
       this.closeComposer();
       return;
     }
     this.isBusy.set(true);
     try {
-      const response = await this.letters.request(`drafts/${draft.id}`, { method: 'DELETE' });
+      const response = await this.letters.request(`drafts/${id}`, { method: 'DELETE' });
       if (!response.ok) {
         this.error.set(MESSAGE_SAVE_FAILED);
         return;
       }
       this.thread.update((thread) =>
-        thread === null ? null : { ...thread, letters: thread.letters.filter((letter) => letter.id !== draft.id) },
+        thread === null ? null : { ...thread, letters: thread.letters.filter((letter) => letter.id !== id) },
       );
       this.closeComposer();
     } catch {
@@ -295,10 +429,31 @@ export class LetterThreadComponent implements OnInit {
   onSelectionChange(): void {
     const selection = window.getSelection();
     const text = selection?.toString() ?? '';
-    const article = this.host.nativeElement.querySelector('.letter__text');
+    const article = this.host.nativeElement.querySelector('.sheet__text');
     if (text.trim() === '' || article === null || selection === null) return;
     const node = selection.anchorNode;
-    if (node !== null && article.contains(node)) this.selection.set(text);
+    if (node !== null && article.contains(node)) {
+      this.selection.set(text);
+      this.placePill();
+    }
+  }
+
+  /** Floats the Quote button just above the selection (below it near the top of the screen). */
+  placePill(): void {
+    if (this.selection() === '') return;
+    const selection = window.getSelection();
+    const range = selection !== null && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    const article = this.host.nativeElement.querySelector('.sheet__text');
+    const isInLetter = range !== null && article !== null && article.contains(range.commonAncestorContainer);
+    const rect = isInLetter && typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : null;
+    if (rect === null || (rect.width === 0 && rect.height === 0)) {
+      this.pill.set(null);
+      return;
+    }
+    const top = rect.top > PILL_RISE + 8 ? rect.top - PILL_RISE : rect.bottom + 12;
+    const middle = rect.left + rect.width / 2;
+    const left = Math.max(PILL_HALF + 8, Math.min(middle, window.innerWidth - PILL_HALF - 8));
+    this.pill.set({ top, left });
   }
 
   // ---- data ----
@@ -318,12 +473,72 @@ export class LetterThreadComponent implements OnInit {
         return;
       }
       this.thread.set((await response.json()) as ThreadResponse);
+      this.showNewest();
     } catch {
       this.error.set(MESSAGE_UNREACHABLE);
     }
   }
 
-  /** Saves the composer as a draft (creating it the first time); the saved draft, or null with the error shown. */
+  /** On the thread, brings the first unread letter (or the newest) into view: the thread reads oldest first. */
+  private showNewest(): void {
+    if (this.open() !== null || this.sent().length <= SCROLL_AFTER) return;
+    afterNextRender(
+      () => {
+        const host = this.host.nativeElement;
+        const target = host.querySelector('.slip--sealed') ?? [...host.querySelectorAll('.slip')].at(-1);
+        if (target instanceof HTMLElement && typeof target.scrollIntoView === 'function') {
+          target.scrollIntoView({ block: 'center' });
+        }
+      },
+      { injector: this.injector },
+    );
+  }
+
+  private openComposer(draft: Composer): void {
+    this.cancelAutosave();
+    this.error.set('');
+    this.isKeyOpen.set(false);
+    this.confirming.set(null);
+    this.isDirty.set(false);
+    this.keptAt.set(null);
+    this.composer.set(draft);
+    this.focusBody();
+  }
+
+  private scheduleAutosave(): void {
+    this.cancelAutosave();
+    this.autosaveTimer = setTimeout(() => void this.autosave(), AUTOSAVE_MS);
+  }
+
+  private cancelAutosave(): void {
+    if (this.autosaveTimer !== null) clearTimeout(this.autosaveTimer);
+    this.autosaveTimer = null;
+  }
+
+  private async autosave(): Promise<void> {
+    this.autosaveTimer = null;
+    const draft = this.composer();
+    if (draft === null || this.isBusy() || !this.isDirty()) return;
+    if (draft.id === null && draft.body.trim() === '' && draft.title.trim() === '') return;
+    if (this.saving !== null) {
+      this.scheduleAutosave();
+      return;
+    }
+    await this.keep(draft);
+  }
+
+  /** Keeps the draft (creating it the first time); one keep runs at a time. */
+  private keep(draft: Composer): Promise<Letter | null> {
+    const run = this.persist(draft).finally(() => {
+      if (this.saving === run) this.saving = null;
+      this.isSaving.set(this.saving !== null);
+    });
+    this.saving = run;
+    this.isSaving.set(true);
+    return run;
+  }
+
+  /** Saves the composer as a draft; the saved draft, or null with the error shown. */
   private async persist(draft: Composer): Promise<Letter | null> {
     try {
       const isNew = draft.id === null;
@@ -337,7 +552,12 @@ export class LetterThreadComponent implements OnInit {
       }
       const saved = ((await response.json()) as LetterResponse).letter;
       this.replace(saved);
-      this.composer.update((current) => (current === null ? null : { ...current, id: saved.id }));
+      const current = this.composer();
+      // Words typed while this keep was in flight stay unkept; the next keep carries them.
+      const isCurrent = current !== null && current.title === draft.title && current.body === draft.body;
+      this.composer.update((now) => (now === null ? null : { ...now, id: saved.id }));
+      this.keptAt.set(new Date());
+      if (isCurrent) this.isDirty.set(false);
       return saved;
     } catch {
       this.error.set(MESSAGE_UNREACHABLE);
@@ -355,6 +575,7 @@ export class LetterThreadComponent implements OnInit {
 
   private async markRead(letter: Letter): Promise<void> {
     if (!this.isUnread(letter)) return;
+    if (!prefersStillness()) this.brokenSeal.set(letter.id);
     const readAt = new Date().toISOString();
     this.replace({ ...letter, readAt });
     try {

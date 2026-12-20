@@ -1,190 +1,555 @@
 @use 'letters' as letters;
 
-.page {
-  @include letters.page;
+.wax,
+.pill {
+  @include letters.wax-button;
 }
 
-.card {
-  @include letters.card;
+.seal {
+  @include letters.seal;
 }
 
 .button {
   @include letters.button;
 
-  &--primary {
-    color: var(--color-accent);
-    border-color: var(--color-accent);
-  }
-
-  &--danger {
-    margin-left: auto;
-    color: var(--color-hard);
+  &--tear {
+    color: #8a2a1f;
   }
 }
 
-.field {
-  @include letters.field;
+.aside,
+.back,
+.turn__link {
+  @include letters.aside-link;
 }
 
-.crumbs {
+.locked {
   display: flex;
-  gap: var(--space-sm);
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-
-  a {
-    color: var(--color-accent);
-  }
-}
-
-.head {
-  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: var(--space-md);
+  gap: 1.25rem;
+  margin-top: 4rem;
+  font-style: italic;
+  text-align: center;
+}
 
-  &__title {
-    margin: 0 auto 0 0;
-    font-size: 1.6rem;
+.empty {
+  margin: 2.5rem 0;
+  color: var(--desk-muted);
+  font-style: italic;
+  text-align: center;
+}
+
+.error {
+  margin: 1.5rem auto 0;
+  max-width: letters.$column;
+  text-align: center;
+}
+
+// ---- the room: one column; reading or the thread beside the writing sheet on a wide desk ----
+
+.room {
+  --ink-me: #1f3a68;
+  --ink-other: #7d2620;
+  display: grid;
+  gap: 2.5rem;
+  max-width: letters.$column;
+  margin: 0 auto;
+
+  &--writing {
+    @media (min-width: 64rem) {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      align-items: start;
+      max-width: letters.$wide;
+
+      &.room--reading .sheet--writing {
+        margin-top: calc(1.6em + 1.75rem);
+      }
+
+      .sheet--writing {
+        position: sticky;
+        top: 1.5rem;
+        max-height: calc(100vh - 3rem);
+        overflow-y: auto;
+      }
+    }
+  }
+
+  &__main {
+    min-width: 0;
   }
 }
 
-.section-title {
-  margin: 0 0 var(--space-sm);
-  font-size: var(--text-sm);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--color-text-muted);
-}
-
-.list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-}
-
-.item {
-  @include letters.card;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-  width: 100%;
-  color: var(--color-text);
-  font: inherit;
-  text-align: left;
+.back {
+  display: inline-block;
+  margin-bottom: 1.75rem;
+  color: var(--desk-muted);
   text-decoration: none;
-  cursor: pointer;
 
   &:hover {
-    border-color: var(--color-accent);
+    color: var(--desk-text);
   }
+}
 
-  &__title {
+// ---- a sheet of paper: the letter being read, or the one being written ----
+
+.sheet {
+  @include letters.paper;
+  padding: clamp(1.75rem, 5vw, 3.25rem) clamp(1.35rem, 5.5vw, 3.75rem) clamp(1.5rem, 4vw, 2.5rem);
+
+  &__head {
     display: flex;
-    align-items: center;
-    gap: var(--space-sm);
-    font-weight: 600;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.25rem 1rem;
+    margin-bottom: 1.5rem;
   }
 
   &__number {
-    color: var(--color-text-muted);
-    font-variant-numeric: tabular-nums;
+    @include letters.small-caps;
+    color: var(--ink-muted);
   }
 
-  &__unread {
-    width: 0.55rem;
-    height: 0.55rem;
-    border-radius: 50%;
-    background: var(--color-accent);
-  }
-}
-
-.letter {
-  @include letters.card;
-  padding: var(--space-2xl);
-
-  @media (max-width: 40rem) {
-    padding: var(--space-md);
-    border: 0;
-  }
-
-  &__meta {
-    margin: 0 0 var(--space-xs);
+  &__date {
+    color: var(--ink-muted);
+    font-style: italic;
   }
 
   &__title {
-    margin: 0 0 var(--space-lg);
-    font-size: 1.5rem;
+    margin: 0 0 1.5rem;
+    letter-spacing: 0;
+    font-size: clamp(1.6rem, 4vw, 2rem);
+    font-weight: 500;
+    line-height: 1.2;
+
+    &--hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
 
-  &__tools {
-    display: flex;
-    gap: var(--space-sm);
-    margin-top: var(--space-lg);
+  &__signature {
+    margin: 1.25rem 0 0;
+    color: var(--ink);
+    font-family: var(--hand);
+    font-size: 2.3rem;
+    line-height: 1;
+    text-align: right;
+
+    &--mine {
+      color: var(--ink-me);
+      opacity: 0.85;
+    }
   }
 
-  &__turn {
-    display: flex;
-    margin-top: var(--space-lg);
+  &--letter {
+    @include letters.creases;
+    color: var(--ink);
+
+    @include letters.motion {
+      transform-origin: 50% 0;
+      animation: unfold 800ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+    }
   }
+}
+
+@keyframes unfold {
+  0% {
+    opacity: 0;
+    transform: perspective(1400px) rotateX(-62deg) scaleY(0.4);
+  }
+
+  45% {
+    opacity: 1;
+  }
+
+  100% {
+    transform: none;
+  }
+}
+
+// The seal of an unread letter, breaking as it is opened.
+.broken-seal {
+  position: absolute;
+  top: -1.7rem;
+  left: calc(50% - 1.7rem);
+  width: 3.4rem;
+  height: 3.4rem;
+  pointer-events: none;
+
+  &__half {
+    --seal-size: 3.4rem;
+    --seal: var(--ink);
+    position: absolute;
+    inset: 0;
+    clip-path: polygon(0 0, 54% 0, 44% 38%, 56% 62%, 46% 100%, 0 100%);
+    animation: break-left 1300ms 500ms cubic-bezier(0.4, 0, 0.6, 1) both;
+
+    &--right {
+      clip-path: polygon(54% 0, 100% 0, 100% 100%, 46% 100%, 56% 62%, 44% 38%);
+      animation-name: break-right;
+    }
+  }
+}
+
+@keyframes break-left {
+  to {
+    opacity: 0;
+    transform: translate(-26px, 34px) rotate(-38deg);
+  }
+}
+
+@keyframes break-right {
+  to {
+    opacity: 0;
+    transform: translate(24px, 40px) rotate(32deg);
+  }
+}
+
+// ---- quoting ----
+
+.pill {
+  --wax: var(--ink-me);
+  display: flex;
+  margin: 1.25rem auto 0;
+  font-style: italic;
+  white-space: nowrap;
+
+  &--floating {
+    position: fixed;
+    z-index: 10;
+    margin: 0;
+    transform: translateX(-50%);
+    box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.5);
+
+    @include letters.motion {
+      animation: rise 160ms ease-out;
+    }
+
+    &:hover:not(:disabled) {
+      transform: translateX(-50%) translateY(-1px);
+    }
+  }
+
+  span {
+    font-size: 1.6em;
+    line-height: 0.5;
+    transform: translateY(0.18em);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+.hint {
+  margin: 1.25rem 0 0;
+  color: var(--desk-muted);
+  font-size: 0.95rem;
+  font-style: italic;
+  text-align: center;
 }
 
 .turn {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: center;
-  width: 2.75rem;
-  height: 2.75rem;
-  background: none;
-  border: 1px solid var(--color-border);
-  border-radius: 50%;
-  color: var(--color-text);
-  cursor: pointer;
+  gap: 1rem;
+  margin-top: 2rem;
 
-  svg {
-    width: 1.25rem;
-    height: 1.25rem;
+  &__link {
+    justify-self: start;
+    color: var(--desk-text);
+    font-style: normal;
+    text-align: left;
+    text-decoration: none;
+
+    &--next {
+      justify-self: end;
+      text-align: right;
+    }
+
+    &:hover .turn__who {
+      color: var(--desk-text);
+    }
   }
 
-  &--next {
-    margin-left: auto;
+  &__who {
+    @include letters.small-caps;
+    display: block;
+    color: var(--desk-muted);
   }
 }
 
-.composer {
-  @include letters.card;
+// ---- the thread: letters laid out in the order they were written, the waits between them ----
+
+.pair {
+  text-align: center;
+
+  &__title {
+    margin: 0;
+    letter-spacing: 0;
+    font-size: clamp(1.6rem, 4vw, 2rem);
+    font-weight: 400;
+    font-style: italic;
+    line-height: 1.2;
+  }
+
+  &__name {
+    display: block;
+    color: var(--ink-other);
+    font-family: var(--hand);
+    font-size: clamp(3rem, 9vw, 4rem);
+    font-style: normal;
+    line-height: 1;
+
+    @media (prefers-color-scheme: dark) {
+      color: color-mix(in srgb, var(--ink-other) 45%, var(--desk-text));
+    }
+  }
+
+  &__line {
+    margin: 0.5rem 0 0;
+    color: var(--desk-muted);
+    @include letters.small-caps;
+    font-size: 0.95rem;
+  }
+}
+
+.timeline {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
+  margin: 2.75rem 0 0;
+  padding: 0;
+  list-style: none;
 
-  p {
-    margin: 0;
-  }
-
-  &__body {
-    min-height: 50vh;
-    resize: vertical;
-    font-size: 1.05rem;
-    line-height: 1.8;
-  }
-
-  &__actions {
+  &__entry {
     display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-sm);
+    flex-direction: column;
+    align-items: flex-start;
+
+    &--mine {
+      align-items: flex-end;
+    }
   }
 }
 
-.key {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: var(--space-xs) var(--space-md);
-  margin: 0;
-  font-size: var(--text-sm);
+.gap {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  gap: 0.75rem;
+  margin: 1rem 0;
+  color: var(--desk-muted);
+  font-family: var(--hand);
+  font-size: 1.45rem;
+  line-height: 1;
 
-  dd {
+  &::before,
+  &::after {
+    content: '';
+    width: 2.5rem;
+    border-top: 1px solid var(--desk-line);
+  }
+}
+
+.slip {
+  @include letters.paper;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  width: min(30rem, 90%);
+  padding: 1.2rem 1.5rem 0.9rem;
+  color: var(--ink);
+  text-decoration: none;
+  transform: rotate(-0.5deg);
+  transition: transform 200ms ease, box-shadow 200ms ease;
+
+  .timeline__entry--mine & {
+    transform: rotate(0.5deg);
+  }
+
+  &:hover,
+  &:focus-visible {
+    transform: translateY(-3px) rotate(0deg);
+    box-shadow: var(--shadow-lift);
+    outline: none;
+  }
+
+  &:focus-visible {
+    box-shadow: var(--shadow-lift), 0 0 0 3px color-mix(in srgb, var(--ink) 40%, transparent);
+  }
+
+  &__head {
+    @include letters.small-caps;
+    color: var(--ink-muted);
+  }
+
+  &__title {
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  &__excerpt {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    font-size: 1.08rem;
+    line-height: 1.55;
+  }
+
+  &__signature {
+    align-self: flex-end;
+    font-family: var(--hand);
+    font-size: 1.7rem;
+    line-height: 1.1;
+  }
+
+  // An unread letter arrives as a sealed envelope.
+  &--sealed {
+    position: relative;
+    align-items: center;
+    min-height: 9.5rem;
+    padding-top: 4.4rem;
+    text-align: center;
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 4.2rem;
+      clip-path: polygon(0 0, 100% 0, 50% 100%);
+      background: linear-gradient(to bottom, var(--paper-shade), color-mix(in srgb, var(--paper-shade) 90%, #6b4a2a));
+    }
+  }
+
+  &__seal {
+    --seal-size: 2.9rem;
+    --seal: var(--ink);
+    position: absolute;
+    top: 2.75rem;
+    left: calc(50% - 1.45rem);
+
+    @include letters.motion {
+      animation: breathe 3.2s ease-in-out infinite;
+    }
+  }
+
+  &__sealed-text {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.1rem;
+    margin-top: 0.6rem;
+  }
+
+  &__invite {
+    font-family: var(--hand);
+    font-size: 1.85rem;
+    line-height: 1.1;
+  }
+
+  &__unread {
+    @include letters.small-caps;
+    color: var(--ink);
+    font-weight: 600;
+  }
+}
+
+@keyframes breathe {
+  50% {
+    transform: scale(1.06) rotate(-4deg);
+  }
+}
+
+// ---- unsent drafts, tucked at the edge of the desk ----
+
+.drafts {
+  margin-top: 3.5rem;
+
+  &__title {
+    margin: 0 0 1rem;
+    color: var(--desk-text);
+    font-family: var(--hand);
+    font-size: 1.9rem;
+    font-weight: 500;
+    line-height: 1;
+  }
+
+  &__list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem 1.25rem;
     margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+}
+
+.draft {
+  @include letters.paper;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  width: min(20rem, 100%);
+  padding: 0.95rem 1.25rem;
+  border: 0;
+  color: var(--ink-me);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transform: rotate(-1.2deg);
+  transition: transform 200ms ease;
+
+  &:hover,
+  &:focus-visible {
+    transform: translateY(-3px) rotate(0deg);
+  }
+
+  &__text {
+    font-style: italic;
+  }
+}
+
+// ---- the next letter, not yet begun ----
+
+.blank {
+  display: grid;
+  place-items: center;
+  width: min(30rem, 100%);
+  min-height: 8.5rem;
+  margin: 3.5rem auto 0;
+  padding: 1rem;
+  background: color-mix(in srgb, var(--paper) 30%, transparent);
+  border: 1.5px dashed var(--desk-line);
+  border-radius: 3px;
+  color: var(--desk-text);
+  cursor: pointer;
+  transition: background 200ms ease, border-color 200ms ease, transform 200ms ease;
+
+  &:hover,
+  &:focus-visible {
+    background: color-mix(in srgb, var(--paper) 75%, transparent);
+    border-color: var(--desk-muted);
+    color: var(--ink-me);
+    transform: translateY(-2px);
+    outline: none;
+  }
+
+  &__text {
+    font-family: var(--hand);
+    font-size: 2.1rem;
+    line-height: 1.1;
   }
 }

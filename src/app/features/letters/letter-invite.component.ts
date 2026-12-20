@@ -1,12 +1,11 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
-import { Meta } from '@angular/platform-browser';
+import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { InvitePreviewResponse, InviteRedeemResponse } from './letters-contract';
+import { LettersDeskComponent } from './letters-desk.component';
 import { LETTERS_API_URL, LettersSessionService } from './letters-session.service';
-import { STATUS_CONFLICT } from './letters-view';
+import { STATUS_CONFLICT, initialOf } from './letters-view';
 
-const ROBOTS_META = { name: 'robots', content: 'noindex, nofollow' };
 const MESSAGE_GONE = 'This invite has been used or has expired. Ask for a new one.';
 const MESSAGE_UNREACHABLE = "Couldn't reach the server.";
 const MESSAGE_PASSKEY = "The passkey wasn't saved. Try again.";
@@ -15,27 +14,24 @@ const MESSAGE_OWN = "That's your own invite: send it to the person you want to w
 /** /letter/invite/:token: shows who is inviting, then saves a passkey (or, for a signed-in account, accepts). */
 @Component({
   selector: 'app-letter-invite',
-  imports: [RouterLink],
+  imports: [RouterLink, LettersDeskComponent],
   templateUrl: './letter-invite.component.html',
-  styleUrls: ['./letters-home.component.scss'],
+  styleUrls: ['./letter-invite.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LetterInviteComponent implements OnInit {
   readonly letters = inject(LettersSessionService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
-  private readonly meta = inject(Meta);
-  private readonly destroyRef = inject(DestroyRef);
 
   private readonly token = this.route.snapshot.paramMap.get('token') ?? '';
   readonly preview = signal<InvitePreviewResponse | null>(null);
   readonly error = signal('');
   readonly isBusy = signal(false);
   readonly isLoading = signal(true);
+  readonly initialOf = initialOf;
 
   ngOnInit(): void {
-    const tag = this.meta.addTag(ROBOTS_META);
-    this.destroyRef.onDestroy(() => tag && this.meta.removeTagElement(tag));
     void this.loadPreview();
   }
 

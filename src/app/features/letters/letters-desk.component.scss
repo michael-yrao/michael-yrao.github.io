@@ -1,0 +1,85 @@
+@use 'letters' as letters;
+
+// The letters fonts load only when a letters page draws text in them (licences: assets/fonts/LICENSES.md).
+$latin: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+  U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+
+@font-face {
+  font-family: 'EB Garamond';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/assets/fonts/eb-garamond-latin.woff2') format('woff2');
+  unicode-range: $latin;
+}
+
+@font-face {
+  font-family: 'EB Garamond';
+  font-style: italic;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/assets/fonts/eb-garamond-italic-latin.woff2') format('woff2');
+  unicode-range: $latin;
+}
+
+@font-face {
+  font-family: 'Caveat';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/assets/fonts/caveat-latin.woff2') format('woff2');
+  unicode-range: $latin;
+}
+
+:host {
+  @include letters.tokens;
+  // The site's global h1/h2 and body rules read these: inside the desk they name the letters' fonts.
+  --font-brand: var(--serif);
+  --font-ui: var(--serif);
+  display: block;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background:
+    radial-gradient(ellipse 80% 55% at 50% 0%, var(--desk-glow), transparent 70%),
+    var(--grain),
+    var(--desk);
+  background-attachment: fixed, scroll, scroll;
+  color: var(--desk-text);
+  font-family: var(--serif);
+  font-size: 18px;
+  line-height: 1.6;
+}
+
+.bar {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  max-width: letters.$wide;
+  margin: 0 auto;
+  padding: 1.1rem clamp(1rem, 4vw, 2.5rem) 0;
+  color: var(--desk-muted);
+  font-size: 0.95rem;
+
+  &__mark {
+    margin-right: auto;
+    color: var(--desk-text);
+    font-family: var(--hand);
+    font-size: 1.9rem;
+    line-height: 1;
+    text-decoration: none;
+  }
+
+  &__me {
+    font-style: italic;
+  }
+
+  &__out {
+    @include letters.aside-link;
+  }
+}
+
+.desk {
+  max-width: letters.$wide;
+  margin: 0 auto;
+  padding: clamp(1.5rem, 4vw, 3rem) clamp(1rem, 4vw, 2.5rem) 5rem;
+}

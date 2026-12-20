@@ -1,36 +1,131 @@
-// Shared by the letters pages: a centred column, sheet cards, quiet buttons and fields.
-$column: 44rem;
+// The letters world: a desk, cream paper, two inks and wax. Nothing here reads the site's theme tokens,
+// so the letters pages can move to their own site whole. The desk component sets the custom properties
+// below on its host; every page draws with them.
 
-@mixin page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xl);
-  max-width: $column;
-  margin: 0 auto;
-  padding: var(--space-2xl) var(--page-gutter);
+$column: 46rem;
+$wide: 72rem;
+
+$serif: 'EB Garamond', 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+$hand: 'Caveat', 'Bradley Hand', 'Segoe Print', cursive;
+
+// Fine paper grain, drawn once as SVG noise.
+$grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .32 0 0 0 0 .25 0 0 0 0 .16 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+
+/// The custom properties of the world, light (daylight on linen) and dark (a desk under a lamp).
+@mixin tokens {
+  --desk: #e6ddcd;
+  --desk-glow: rgba(255, 250, 238, 0.65);
+  --desk-text: #3b3229;
+  --desk-muted: #7b6e5f;
+  --desk-line: rgba(70, 52, 30, 0.18);
+  --paper: #fbf6ea;
+  --paper-shade: #f1e8d6;
+  --paper-line: rgba(31, 58, 104, 0.1);
+  --ink: #2d2721;
+  --ink-muted: #786b5c;
+  --wax: #8e2b22;
+  --shadow: 0 1px 1px rgba(60, 40, 20, 0.08), 0 10px 28px -10px rgba(60, 40, 20, 0.35);
+  --shadow-lift: 0 2px 2px rgba(60, 40, 20, 0.1), 0 18px 40px -12px rgba(60, 40, 20, 0.45);
+  --serif: #{$serif};
+  --hand: #{$hand};
+  --grain: #{$grain};
+
+  @media (prefers-color-scheme: dark) {
+    --desk: #1a1612;
+    --desk-glow: rgba(255, 196, 128, 0.09);
+    --desk-text: #ebe0cf;
+    --desk-muted: #a99a88;
+    --desk-line: rgba(235, 224, 207, 0.16);
+    --paper: #efe6d3;
+    --paper-shade: #e3d8c2;
+    --shadow: 0 1px 1px rgba(0, 0, 0, 0.3), 0 14px 36px -10px rgba(0, 0, 0, 0.7);
+    --shadow-lift: 0 2px 2px rgba(0, 0, 0, 0.35), 0 22px 48px -12px rgba(0, 0, 0, 0.8);
+  }
 }
 
-@mixin card {
+/// A sheet of paper lying on the desk.
+@mixin paper {
   box-sizing: border-box;
-  padding: var(--space-lg);
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  position: relative;
+  background: var(--grain), linear-gradient(175deg, var(--paper) 0%, var(--paper) 70%, var(--paper-shade) 100%);
+  color: var(--ink);
+  border-radius: 2px;
+  box-shadow: var(--shadow);
+
+  ::selection {
+    background: color-mix(in srgb, var(--ink-other, #1f3a68) 20%, transparent);
+  }
 }
 
+/// Two creases where the sheet was folded in thirds for its envelope.
+@mixin creases {
+  background-image:
+    linear-gradient(
+      to bottom,
+      transparent calc(33.3% - 1px),
+      rgba(80, 60, 30, 0.07) calc(33.3% - 1px),
+      rgba(255, 255, 255, 0.5) 33.3%,
+      transparent calc(33.3% + 2px),
+      transparent calc(66.6% - 1px),
+      rgba(80, 60, 30, 0.07) calc(66.6% - 1px),
+      rgba(255, 255, 255, 0.5) 66.6%,
+      transparent calc(66.6% + 2px)
+    ),
+    var(--grain),
+    linear-gradient(175deg, var(--paper) 0%, var(--paper) 70%, var(--paper-shade) 100%);
+}
+
+/// A wax seal pressed with the sender's initial. Emit it once per stylesheet (as `.seal`) and vary it
+/// with `--seal` (colour) and `--seal-size`, so each use costs a line rather than a whole rule.
+@mixin seal($size: var(--seal-size, 3rem), $color: var(--seal, var(--wax))) {
+  display: inline-grid;
+  place-items: center;
+  width: $size;
+  height: $size;
+  border-radius: 47% 53% 50% 50% / 52% 48% 52% 48%;
+  background:
+    radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.35), transparent 38%),
+    radial-gradient(circle at 50% 50%, $color 52%, color-mix(in srgb, #{$color} 70%, black) 100%);
+  box-shadow:
+    inset 0 0 0 calc(#{$size} * 0.08) color-mix(in srgb, #{$color} 80%, black),
+    inset 0 0 0 calc(#{$size} * 0.1) color-mix(in srgb, #{$color} 85%, white),
+    0 2px 4px rgba(0, 0, 0, 0.3);
+  color: color-mix(in srgb, #{$color} 55%, white);
+  font-family: var(--serif);
+  font-size: calc(#{$size} * 0.46);
+  font-style: italic;
+  font-weight: 600;
+  line-height: 1;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.35);
+  user-select: none;
+}
+
+/// A quiet button: italic serif, a hairline rule.
 @mixin button {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-xs);
-  padding: var(--space-xs) var(--space-md);
-  background: var(--color-bg-raised);
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  color: var(--color-text);
-  font: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
+  gap: 0.45em;
+  padding: 0.45em 1.15em;
+  background: transparent;
+  border: 1px solid var(--desk-line);
+  border-radius: 999px;
+  color: inherit;
+  font-family: var(--serif);
+  font-size: 1.05rem;
+  font-style: italic;
+  line-height: 1.3;
   text-decoration: none;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease, transform 160ms ease;
+
+  &:hover:not(:disabled) {
+    border-color: currentColor;
+  }
+
+  &:focus-visible {
+    outline: 2px solid color-mix(in srgb, currentColor 60%, transparent);
+    outline-offset: 2px;
+  }
 
   &:disabled {
     opacity: 0.5;
@@ -38,24 +133,88 @@ $column: 44rem;
   }
 }
 
+/// The one button that matters on a screen: red wax (or another colour through `--wax`).
+@mixin wax-button($color: var(--wax)) {
+  @include button;
+  border-color: transparent;
+  background:
+    radial-gradient(circle at 30% 20%, rgba(255, 255, 255, 0.22), transparent 55%),
+    $color;
+  color: #fbf3e4;
+  font-style: normal;
+  letter-spacing: 0.01em;
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.2), 0 2px 6px -2px rgba(0, 0, 0, 0.4);
+
+  &:hover:not(:disabled) {
+    border-color: transparent;
+    transform: translateY(-1px);
+  }
+}
+
+/// A text link that reads like an aside.
+@mixin aside-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-style: italic;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration-color: currentColor;
+  }
+}
+
+/// A line written on the paper: no box, a ruled underline.
 @mixin field {
   box-sizing: border-box;
   width: 100%;
-  padding: var(--space-sm) var(--space-md);
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  color: var(--color-text);
-  font: inherit;
+  padding: 0.35em 0.1em;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--desk-line);
+  border-radius: 0;
+  color: inherit;
+  font-family: var(--serif);
+  font-size: 1.15rem;
+
+  &:focus {
+    outline: none;
+    border-bottom-color: currentColor;
+  }
+
+  &::placeholder {
+    color: var(--ink-muted);
+    font-style: italic;
+    opacity: 0.8;
+  }
+}
+
+/// Small caps for dates and numbers set above a letter.
+@mixin small-caps {
+  font-family: var(--serif);
+  font-size: 0.82rem;
+  font-variant: all-small-caps;
+  letter-spacing: 0.08em;
+}
+
+@mixin motion {
+  @media (prefers-reduced-motion: no-preference) {
+    @content;
+  }
 }
 
 .error {
   margin: 0;
-  color: var(--color-hard);
-  font-size: var(--text-sm);
-}
+  color: #9b2c1f;
+  font-family: var(--serif);
+  font-style: italic;
 
-.muted {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  @media (prefers-color-scheme: dark) {
+    color: #f0a08f;
+  }
 }

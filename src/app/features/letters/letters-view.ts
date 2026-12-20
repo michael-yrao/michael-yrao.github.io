@@ -62,3 +62,102 @@ export function inviteLink(origin: string, token: string): string {
 export function dateOf(iso: string | null): string {
   return iso === null ? '' : new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
+
+// ---- the look of a correspondence ----
+
+/** A pen: each person writes in one, so a letter (and a quote of it) shows whose hand it is in. */
+export interface Ink { name: string; color: string }
+
+/** Dark enough to read on cream paper (contrast 7:1 or more on #fbf6ea). */
+export const INKS: readonly Ink[] = [
+  { name: 'midnight', color: '#1f3a68' },
+  { name: 'oxblood', color: '#7d2620' },
+  { name: 'forest', color: '#23523a' },
+  { name: 'violet', color: '#4b2c6b' },
+  { name: 'sepia', color: '#6a4321' },
+];
+
+function inkIndex(handle: string): number {
+  let hash = 0;
+  for (const char of handle) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return hash % INKS.length;
+}
+
+/** A person's own ink, before any clash with the person they write to. */
+export function inkOfHandle(handle: string): Ink {
+  return INKS[inkIndex(handle)];
+}
+
+/**
+ * The two inks of a pair. A person keeps one ink everywhere; when two people would share one, the
+ * handle that sorts later takes the next, so both of them see the same two colours.
+ */
+export function inksOf(me: string, other: string): { me: Ink; other: Ink } {
+  const mine = inkIndex(me);
+  const theirs = inkIndex(other);
+  if (mine !== theirs) return { me: INKS[mine], other: INKS[theirs] };
+  const shifted = (mine + 1) % INKS.length;
+  return me < other ? { me: INKS[mine], other: INKS[shifted] } : { me: INKS[shifted], other: INKS[theirs] };
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const NUMBER_WORDS = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+
+function counted(count: number, unit: string): string {
+  const word = NUMBER_WORDS[count] ?? String(count);
+  return count === 1 ? `a ${unit} later` : `${word} ${unit}s later`;
+}
+
+/** The wait between two letters in words, by calendar day: "the same day", "three days later", "a month later". */
+export function timeBetween(earlier: string, later: string): string {
+  const start = new Date(earlier);
+  const end = new Date(later);
+  const days = Math.round(
+    (Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()) -
+      Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())) /
+      DAY_MS,
+  );
+  if (days <= 0) return 'the same day';
+  if (days === 1) return 'the next day';
+  if (days < 14) return counted(days, 'day');
+  if (days < 60) return counted(Math.round(days / 7), 'week');
+  if (days < 365) return counted(Math.round(days / 30), 'month');
+  return counted(Math.round(days / 365), 'year');
+}
+
+/** The opening words of a letter, without markup or quotes, for a glimpse in the thread. */
+export function excerptOf(body: string, length = 160): string {
+  const text = body
+    .split('\n')
+    .filter((line) => !line.startsWith('>'))
+    .map((line) => line.replace(/^(#+|-)\s+/, ''))
+    .join(' ')
+    .replace(/\*\*|\*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (text.length <= length) return text;
+  const cut = text.slice(0, length);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > length * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:]+$/, '')}…`;
+}
+
+/** The local date written out as at the top of a letter, e.g. `Sunday, December 20, 2026`. */
+export function longDateOf(iso: string | null): string {
+  return iso === null
+    ? ''
+    : new Date(iso).toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+}
+
+/** A greeting for the hour: morning before noon, afternoon before six, evening after. */
+export function greetingFor(date: Date): string {
+  const hour = date.getHours();
+  if (hour < 5) return 'Still up';
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
+/** The first letter of a name, for a wax seal. */
+export function initialOf(name: string): string {
+  return (name.trim()[0] ?? '·').toUpperCase();
+}

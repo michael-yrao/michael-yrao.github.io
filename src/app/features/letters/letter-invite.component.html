@@ -1,51 +1,58 @@
-<div class="page">
-  <header class="head">
-    <h1 class="head__title">Letters</h1>
-  </header>
-
+<app-letters-desk>
   @if (preview(); as invite) {
     <section class="card" aria-label="Invite">
+      <span class="seal card__seal" aria-hidden="true">{{ initialOf(invite.from.displayName) }}</span>
       @switch (invite.kind) {
         @case ('new-account') {
-          <p><strong>{{ invite.from.displayName }}</strong> invited you, {{ invite.displayName }}, to write letters to each other.</p>
-          <p class="muted">
-            Your letters are private to the two of you. Save a passkey on this device (Face ID, a fingerprint or your
-            device PIN) and use it to sign in from now on. No password needed.
+          <p class="card__from">A note from {{ invite.from.displayName }}</p>
+          <h1 class="card__title">Dear {{ invite.displayName }}, write to me?</h1>
+          <p>
+            {{ invite.from.displayName }} would like the two of you to write letters to each other. Only the two of you
+            can read them, and a letter, once sent, stays exactly as it was written.
           </p>
-          <div class="signin__actions">
-            <button class="button button--primary" type="button" [disabled]="isBusy()" (click)="savePasskey()">Save a passkey</button>
+          <p class="card__muted">
+            Save a passkey on this device (Face ID, a fingerprint or your device PIN). It is how you open your letters
+            from now on. There is no password.
+          </p>
+          <div class="card__actions">
+            <button class="wax" type="button" [disabled]="isBusy()" (click)="savePasskey()">Save a passkey and begin</button>
           </div>
         }
         @case ('add-device') {
-          <p>Add this device to <strong>{{ invite.handle }}</strong>'s letters.</p>
-          <p class="muted">Saves a passkey here, so you can sign in on this device too.</p>
-          <div class="signin__actions">
-            <button class="button button--primary" type="button" [disabled]="isBusy()" (click)="savePasskey()">Save a passkey</button>
+          <p class="card__from">For {{ invite.handle }}</p>
+          <h1 class="card__title">Open your letters here too</h1>
+          <p class="card__muted">Saves a passkey on this device, so your letters open on it as well.</p>
+          <div class="card__actions">
+            <button class="wax" type="button" [disabled]="isBusy()" (click)="savePasskey()">Save a passkey</button>
           </div>
         }
         @case ('correspond') {
-          <p><strong>{{ invite.from.displayName }}</strong> invited you to write letters to each other.</p>
+          <p class="card__from">A note from {{ invite.from.displayName }}</p>
+          <h1 class="card__title">Write to each other?</h1>
+          <p>{{ invite.from.displayName }} would like the two of you to write letters to each other.</p>
           @if (letters.me(); as me) {
-            <p class="muted">You're signed in as {{ me.displayName }}.</p>
-            <div class="signin__actions">
-              <button class="button button--primary" type="button" [disabled]="isBusy()" (click)="accept()">Accept</button>
+            <p class="card__muted">You're signed in as {{ me.displayName }}.</p>
+            <div class="card__actions">
+              <button class="wax" type="button" [disabled]="isBusy()" (click)="accept()">Accept</button>
             </div>
           } @else {
-            <p class="muted">Sign in to your letters first.</p>
-            <div class="signin__actions">
-              <button class="button button--primary" type="button" [disabled]="isBusy()" (click)="passkeySignIn()">Sign in with a passkey</button>
-              <button class="button" type="button" (click)="githubSignIn()">Sign in with GitHub</button>
+            <p class="card__muted">Open your letters first.</p>
+            <div class="card__actions">
+              <button class="wax" type="button" [disabled]="isBusy()" (click)="passkeySignIn()">Open with your passkey</button>
+              <button class="aside" type="button" (click)="githubSignIn()">or sign in with GitHub</button>
             </div>
           }
         }
       }
     </section>
   } @else if (isLoading()) {
-    <p class="muted">Opening the invite…</p>
+    <p class="opening">Opening the envelope…</p>
   }
 
   @if (error() !== '') {
-    <p class="error" role="alert">{{ error() }}</p>
-    <a class="muted" routerLink="/letter">Go to letters</a>
+    <div class="lost">
+      <p class="error" role="alert">{{ error() }}</p>
+      <a class="aside" routerLink="/letter">Go to letters</a>
+    </div>
   }
-</div>
+</app-letters-desk>

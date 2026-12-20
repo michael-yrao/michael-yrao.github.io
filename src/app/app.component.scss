@@ -183,6 +183,10 @@ $nav-font-size: 14px;
 
 .po-main {
   min-height: calc(100vh - 56px);
+
+  &--bare {
+    min-height: 100vh;
+  }
 }
 
 // ── Footer ─────────────────────────────────────────────────────────────────

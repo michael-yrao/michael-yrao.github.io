@@ -1,4 +1,5 @@
 <div class="po-shell" [class.po-shell--coach-docked]="isCoachDocked()">
+@if (!isBare()) {
 <nav class="po-nav">
   <div class="po-nav__inner">
     <a class="po-nav__brand" routerLink="/" aria-label="Progressive Overflow — home">
@@ -88,12 +89,14 @@
     </div>
   </div>
 </nav>
+}
 <app-route-progress />
 
-<main class="po-main">
+<main class="po-main" [class.po-main--bare]="isBare()">
   <router-outlet></router-outlet>
 </main>
 
+@if (!isBare()) {
 <footer class="po-footer">
   <div class="po-footer__inner">
     <span class="po-footer__brand">progressive<em>overflow</em></span>
@@ -116,6 +119,7 @@
     <span class="po-footer__copy">© {{ year }}</span>
   </div>
 </footer>
+}
 </div>
 
 <!-- Coach drawer: mounted on first open, then only hidden, so the transcript survives closing -->

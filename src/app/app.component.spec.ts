@@ -90,6 +90,23 @@ describe('AppComponent', () => {
     ).map((a) => a.textContent?.trim());
     expect(lit).toEqual(active === null ? [] : [active]);
   });
+
+  it.each<{ url: string; bare: boolean }>([
+    { url: '/letter', bare: true },
+    { url: '/letters', bare: true },
+    { url: '/letter/alice/3', bare: true },
+    { url: '/letter?x=1', bare: true },
+    { url: '/letterbox', bare: false },
+    { url: '/diary', bare: false },
+  ])('on $url the site bar and footer are hidden: $bare', async ({ url, bare }) => {
+    fixture.detectChanges();
+    await TestBed.inject(Router).navigateByUrl(url);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('.po-nav') === null).toBe(bare);
+    expect(root.querySelector('.po-footer') === null).toBe(bare);
+    expect(root.querySelector('main')?.classList.contains('po-main--bare')).toBe(bare);
+  });
 });
 
 interface AuthStub {

@@ -1,0 +1,89 @@
+@use 'letters' as letters;
+
+.wax {
+  @include letters.wax-button;
+}
+
+.aside {
+  @include letters.aside-link;
+}
+
+.seal {
+  @include letters.seal;
+}
+
+// The invitation: a handwritten notecard with the inviter's seal.
+.card {
+  @include letters.paper;
+  max-width: 34rem;
+  margin: clamp(1.5rem, 8vh, 5rem) auto 0;
+  padding: 3rem clamp(1.5rem, 6vw, 3rem) 2.5rem;
+  transform: rotate(-0.6deg);
+  font-size: 1.12rem;
+
+  @include letters.motion {
+    animation: arrive 800ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  p {
+    margin: 0 0 1rem;
+  }
+
+  &__seal {
+    --seal-size: 3.6rem;
+    position: absolute;
+    top: -1.8rem;
+    left: calc(50% - 1.8rem);
+  }
+
+  &__from {
+    @include letters.small-caps;
+    color: var(--ink-muted);
+    text-align: center;
+  }
+
+  &__title {
+    margin: 0 0 1.25rem;
+    letter-spacing: 0;
+    font-family: var(--hand);
+    font-size: clamp(2.2rem, 6vw, 2.8rem);
+    font-weight: 500;
+    line-height: 1.1;
+    text-align: center;
+  }
+
+  &__muted {
+    color: var(--ink-muted);
+    font-style: italic;
+  }
+
+  &__actions {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.8rem;
+    margin-top: 1.75rem;
+  }
+}
+
+.opening {
+  margin-top: 4rem;
+  color: var(--desk-muted);
+  font-style: italic;
+  text-align: center;
+}
+
+.lost {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 2rem;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(30px) rotate(3deg);
+  }
+}

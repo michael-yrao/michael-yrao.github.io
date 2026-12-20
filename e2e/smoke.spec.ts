@@ -65,8 +65,9 @@ test('the solution page steps forward once', async ({ page }) => {
   await expect(page.getByText(/^Step 2 \/ \d+$/)).toBeVisible();
 });
 
-test('the letters page asks a signed-out reader to sign in', async ({ page }) => {
+test('the letters page asks a signed-out reader to sign in, in its own frame', async ({ page }) => {
   await page.goto('/letter');
-  await expect(page.getByRole('heading', { level: 1, name: 'Letters' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Sign in with a passkey' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Some words are meant for one person.' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open with your passkey' })).toBeVisible();
+  await expect(page.locator('.po-nav')).toHaveCount(0);
 });

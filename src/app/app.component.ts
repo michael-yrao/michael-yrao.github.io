@@ -24,6 +24,8 @@ import { RouteProgressComponent } from './shared/components/route-progress/route
 export const COACH_DOCK_MIN_PX = 1024;
 const COACH_DOCK_QUERY = `(min-width: ${COACH_DOCK_MIN_PX}px)`;
 const PRACTICE_PROBLEM_URL = /^\/practice\/\d+/;
+/** Letters bring their own world: no site bar or footer around them, so they can move off this site whole. */
+const LETTERS_URL = /^\/letters?(?:[/?#]|$)/;
 
 interface NavLink {
   readonly label: string;
@@ -71,6 +73,9 @@ export class AppComponent {
   readonly isCoachDocked = computed(
     () => this.hasCoach() && this.coachUi.isOpen() && this.isWide() && PRACTICE_PROBLEM_URL.test(this.url()),
   );
+
+  /** True on the letters pages, which draw their own frame. */
+  readonly isBare = computed(() => LETTERS_URL.test(this.url()));
 
   constructor() {
     if (typeof matchMedia !== 'function') return;

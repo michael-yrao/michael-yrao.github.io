@@ -1,35 +1,49 @@
 :host {
   display: block;
-  font-size: 1.05rem;
-  line-height: 1.8;
+  font-size: 1.2rem;
+  line-height: 1.75;
   overflow-wrap: anywhere;
+  hyphens: auto;
 }
 
 .body__text {
-  margin: 0 0 var(--space-md);
+  margin: 0 0 1em;
   white-space: pre-line;
 }
 
 .body__heading {
-  margin: var(--space-lg) 0 var(--space-sm);
-  font-size: 1.2rem;
+  margin: 1.4em 0 0.4em;
+  font-size: 1.3rem;
+  font-weight: 600;
 }
 
 .body__list {
-  margin: 0 0 var(--space-md);
+  margin: 0 0 1em;
   padding-left: 1.4rem;
 }
 
+// A passage of the other letter, clipped and laid into this one, still in its writer's ink.
 .body__quote {
-  margin: 0 0 var(--space-md);
-  padding: var(--space-xs) var(--space-md);
-  border-left: 3px solid var(--color-accent);
-  background: var(--color-bg-raised);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  --quote-ink: currentColor;
+  position: relative;
+  margin: 1.4em 0 1.4em 0.25rem;
+  padding: 0.1em 0 0.1em 1.25rem;
+  border-left: 2px solid color-mix(in srgb, var(--quote-ink) 55%, transparent);
+
+  &::before {
+    content: '\201C';
+    position: absolute;
+    top: -0.3em;
+    left: -1.15rem;
+    color: color-mix(in srgb, var(--quote-ink) 45%, transparent);
+    font-size: 2.2rem;
+    line-height: 1;
+  }
 
   blockquote {
     margin: 0;
-    color: var(--color-text-muted);
+    color: var(--quote-ink);
+    font-style: italic;
   }
 
   p {
@@ -37,11 +51,25 @@
   }
 
   figcaption {
-    margin-top: var(--space-xs);
-    font-size: var(--text-sm);
+    margin-top: 0.35em;
+    font-family: var(--hand, cursive);
+    font-size: 1.2rem;
+    line-height: 1.2;
 
     a {
-      color: var(--color-accent);
+      color: color-mix(in srgb, var(--quote-ink) 85%, transparent);
+      text-decoration: none;
+      border-bottom: 1px dotted currentColor;
+
+      &::after {
+        content: ' \2197';
+        font-family: var(--serif, serif);
+        font-size: 0.8em;
+      }
+
+      &:hover {
+        border-bottom-style: solid;
+      }
     }
   }
 }

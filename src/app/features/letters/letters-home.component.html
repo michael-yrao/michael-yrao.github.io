@@ -1,44 +1,78 @@
-<div class="page">
-  <header class="head">
-    <h1 class="head__title">Letters</h1>
-    @if (letters.me(); as me) {
-      <span class="muted">Signed in as {{ me.displayName }}</span>
-      <button class="button" type="button" (click)="signOut()">Sign out</button>
-    }
-  </header>
-
+<app-letters-desk>
   @if (letters.session() === null) {
     @if (!isChecking()) {
-      <section class="card signin" aria-label="Sign in">
-        <p>Letters are private between the two people writing them. Sign in to read yours.</p>
-        <div class="signin__actions">
-          <button class="button button--primary" type="button" [disabled]="isBusy()" (click)="passkeySignIn()">Sign in with a passkey</button>
-          <button class="button" type="button" (click)="githubSignIn()">Sign in with GitHub</button>
+      <section class="welcome" aria-labelledby="welcome-title">
+        <div class="welcome__envelope" aria-hidden="true">
+          <span class="seal welcome__seal">L</span>
         </div>
-        <p class="muted">New here? Open the invite link you were sent.</p>
+        <h1 id="welcome-title" class="welcome__title">Some words are meant for one person.</h1>
+        <p class="welcome__text">
+          These letters are kept between the two people writing them, and they stay as they were written.
+        </p>
+        <div class="welcome__actions">
+          <button class="wax" type="button" [disabled]="isBusy()" (click)="passkeySignIn()">Open with your passkey</button>
+          <button class="aside" type="button" (click)="githubSignIn()">or sign in with GitHub</button>
+        </div>
+        <p class="welcome__note">New here? Open the invite link you were sent.</p>
       </section>
     }
   } @else {
+    <header class="greeting">
+      <h1 class="greeting__title">{{ greetingLine() }}</h1>
+      @if (correspondences(); as list) {
+        <p class="greeting__line">{{ waitingLine(list) }}</p>
+      }
+    </header>
+
     @if (correspondences(); as list) {
       @if (list.length === 0) {
-        <p class="muted">No one to write to yet.</p>
+        <p class="empty">No one to write to yet.@if (letters.canInvite()) { Invite someone below, and the first envelope will be theirs.}</p>
       } @else {
-        <ul class="people">
+        <ul class="envelopes" aria-label="People you write to">
           @for (entry of list; track entry.with.handle) {
             <li>
-              <a class="person" [routerLink]="['/letter', entry.with.handle]">
-                <span class="person__name">
-                  {{ entry.with.displayName }}
-                  @if (entry.unreadCount > 0) {
-                    <span class="person__unread" [attr.aria-label]="entry.unreadCount + ' unread'">{{ entry.unreadCount }}</span>
-                  }
+              <a
+                class="envelope"
+                [class.envelope--sealed]="entry.unreadCount > 0"
+                [attr.data-stack]="stackOf(entry)"
+                [style.--ink-them]="inkOf(entry).color"
+                [routerLink]="['/letter', entry.with.handle]"
+              >
+                <span class="envelope__flap" aria-hidden="true"></span>
+                <span class="envelope__stamp" aria-hidden="true">
+                  <svg viewBox="0 0 24 30" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">
+                    <path d="M12 27V9" />
+                    <path d="M12 13c-3-1-5-3-5.5-6 3 .3 5 2.4 5.5 6Z" />
+                    <path d="M12 17c3-1 5-3 5.5-6-3 .3-5 2.4-5.5 6Z" />
+                    <path d="M12 21c-3-1-5-3-5.5-6 3 .3 5 2.4 5.5 6Z" />
+                    <circle cx="12" cy="6" r="1.6" />
+                  </svg>
                 </span>
-                <span class="muted">
-                  @if (entry.sentCount === 0) {
-                    No letters yet
-                  } @else {
-                    {{ entry.sentCount }} {{ entry.sentCount === 1 ? 'letter' : 'letters' }} · last {{ dateOf(entry.lastSentAt) }}
-                  }
+                @if (entry.lastSentAt !== null) {
+                  <span class="envelope__postmark" aria-hidden="true">
+                    <svg viewBox="0 0 120 64" fill="none" stroke="currentColor" stroke-width="1.4">
+                      <circle cx="88" cy="32" r="26" />
+                      <circle cx="88" cy="32" r="21" stroke-width=".8" />
+                      <text x="88" y="29" text-anchor="middle" fill="currentColor" stroke="none" font-size="9" letter-spacing="1">{{ monthOf(entry.lastSentAt) }}</text>
+                      <text x="88" y="41" text-anchor="middle" fill="currentColor" stroke="none" font-size="10">{{ yearOf(entry.lastSentAt) }}</text>
+                      <path d="M2 20c8-5 16 5 24 0s16 5 34 0M2 32c8-5 16 5 24 0s16 5 34 0M2 44c8-5 16 5 24 0s16 5 34 0" />
+                    </svg>
+                  </span>
+                }
+                @if (entry.unreadCount > 0) {
+                  <span class="seal envelope__seal" aria-hidden="true">{{ initialOf(entry.with.displayName) }}</span>
+                }
+                <span class="envelope__address">
+                  <span class="envelope__name">{{ entry.with.displayName }}</span>
+                  <span class="envelope__detail">
+                    @if (entry.unreadCount > 0) {
+                      <span class="envelope__waiting" [attr.aria-label]="entry.unreadCount + ' unread'">{{ waitingOf(entry.unreadCount) }}</span>
+                    } @else if (entry.sentCount === 0) {
+                      no letters yet
+                    } @else {
+                      {{ entry.sentCount }} {{ entry.sentCount === 1 ? 'letter' : 'letters' }} · last {{ dateOf(entry.lastSentAt) }}
+                    }
+                  </span>
                 </span>
               </a>
             </li>
@@ -47,46 +81,55 @@
       }
     }
 
-    <section class="card invites" aria-label="Invites">
+    <section class="notecard" aria-label="Invites">
       @if (invite(); as draft) {
         @if (inviteUrl() === '') {
           <form class="invite" (submit)="$event.preventDefault(); createInvite(name.value, handle.value)">
             @switch (draft.kind) {
               @case ('new-account') {
-                <p>Invite someone new. They open the link once and save a passkey, then you can write to each other.</p>
+                <h2 class="notecard__title">Invite someone to write</h2>
+                <p>They open your link once and save a passkey. From then on, the two of you can write to each other.</p>
               }
               @case ('correspond') {
-                <p>Invite someone who already has letters, to start writing to each other.</p>
+                <h2 class="notecard__title">Write to someone who has letters</h2>
+                <p>For someone who already writes letters here, to start writing to each other.</p>
               }
               @case ('add-device') {
-                <p>A link that adds a passkey on another device to your account.</p>
+                <h2 class="notecard__title">Add another device</h2>
+                <p>A link that saves a passkey on your other device, so your letters open there too.</p>
               }
             }
             <label class="invite__field" [hidden]="draft.kind !== 'new-account'">
               <span>Their name</span>
-              <input #name class="field" type="text" maxlength="80" autocomplete="off" (input)="suggestHandle(name.value, handle)" />
+              <input #name class="field" type="text" maxlength="80" autocomplete="off" placeholder="as you'd write it on the envelope" (input)="suggestHandle(name.value, handle)" />
             </label>
             <label class="invite__field" [hidden]="draft.kind !== 'new-account'">
-              <span>Their handle (their page is /letter/<em>handle</em> for you)</span>
+              <span>Their handle <em class="invite__hint">(your letters live at /letter/<em>handle</em>)</em></span>
               <input #handle class="field" type="text" maxlength="32" autocomplete="off" [value]="draft.handle" (input)="handle.dataset['edited'] = 'true'" />
             </label>
-            <div class="invite__actions">
-              <button class="button button--primary" type="submit" [disabled]="isBusy()">Make link</button>
-              <button class="button" type="button" (click)="closeInvite()">Cancel</button>
+            <div class="notecard__actions">
+              <button class="wax" type="submit" [disabled]="isBusy()">Make the link</button>
+              <button class="aside" type="button" (click)="closeInvite()">Never mind</button>
             </div>
           </form>
         } @else {
-          <p>Send this link to them yourself. It works once and lasts a week.</p>
-          <input class="field" type="text" readonly [value]="inviteUrl()" aria-label="Invite link" (focus)="$any($event.target).select()" />
-          <button class="button" type="button" (click)="closeInvite()">Done</button>
+          <h2 class="notecard__title">Your invitation</h2>
+          <p>Give this to them yourself. It opens once, within a week.</p>
+          <input class="field invite__link" type="text" readonly [value]="inviteUrl()" aria-label="Invite link" (focus)="$any($event.target).select()" />
+          <div class="notecard__actions">
+            <button class="button" type="button" (click)="copyInvite()">{{ isCopied() ? 'Copied' : 'Copy the link' }}</button>
+            <button class="aside" type="button" (click)="closeInvite()">Done</button>
+          </div>
         }
       } @else {
-        <div class="invites__actions">
+        <div class="notecard__actions notecard__actions--quiet">
           @if (letters.canInvite()) {
-            <button class="button" type="button" (click)="openInvite('new-account')">Invite someone new</button>
-            <button class="button" type="button" (click)="openInvite('correspond')">Invite someone with letters</button>
+            <button class="aside" type="button" (click)="openInvite('new-account')">Invite someone to write</button>
+            <span aria-hidden="true">·</span>
+            <button class="aside" type="button" (click)="openInvite('correspond')">someone who already has letters</button>
+            <span aria-hidden="true">·</span>
           }
-          <button class="button" type="button" (click)="openInvite('add-device')">Add a device</button>
+          <button class="aside" type="button" (click)="openInvite('add-device')">add another device</button>
         </div>
       }
     </section>
@@ -95,4 +138,4 @@
   @if (error() !== '') {
     <p class="error" role="alert">{{ error() }}</p>
   }
-</div>
+</app-letters-desk>

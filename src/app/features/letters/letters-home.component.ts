@@ -1,13 +1,13 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnInit, computed, effect, inject, signal, untracked } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
-import { Meta } from '@angular/platform-browser';
 import { RouterLink } from '@angular/router';
 
 import { Correspondence, CorrespondencesResponse, InviteCreateResponse, InviteKind } from './letters-contract';
+import { LettersDeskComponent } from './letters-desk.component';
 import { LettersSessionService } from './letters-session.service';
-import { STATUS_CONFLICT, STATUS_FORBIDDEN, dateOf, inviteLink } from './letters-view';
+import { Ink, STATUS_CONFLICT, STATUS_FORBIDDEN, dateOf, greetingFor, initialOf, inksOf, inviteLink } from './letters-view';
 
-const ROBOTS_META = { name: 'robots', content: 'noindex, nofollow' };
+const COPIED_MS = 2000;
 const MESSAGE_UNREACHABLE = "Couldn't reach the server.";
 const MESSAGE_PASSKEY = "That passkey didn't sign you in.";
 const MESSAGE_HANDLE_TAKEN = 'That handle is taken.';
@@ -28,18 +28,30 @@ export function handleFromName(name: string): string {
     .slice(0, 32);
 }
 
-/** /letter: sign in, then the people you write to, and invites. */
+/** "A letter is waiting", "Three letters are waiting", or a nudge to write when nothing is. */
+export function waitingLine(list: readonly Correspondence[]): string {
+  const unread = list.reduce((sum, entry) => sum + entry.unreadCount, 0);
+  if (list.length === 0) return 'Your desk is clear.';
+  if (unread === 0) return 'Nothing new on your desk. Perhaps a letter wants writing.';
+  return unread === 1 ? 'A letter is waiting for you.' : `${unread} letters are waiting for you.`;
+}
+
+/** How thick an envelope's bundle looks: one sheet, a few, or many. */
+export function stackOf(entry: Correspondence): 1 | 2 | 3 {
+  if (entry.sentCount < 2) return 1;
+  return entry.sentCount < 6 ? 2 : 3;
+}
+
+/** /letter: sign in, then an envelope for each person you write to, and invites. */
 @Component({
   selector: 'app-letters-home',
-  imports: [RouterLink],
+  imports: [RouterLink, LettersDeskComponent],
   templateUrl: './letters-home.component.html',
   styleUrls: ['./letters-home.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LettersHomeComponent implements OnInit {
   readonly letters = inject(LettersSessionService);
-  private readonly meta = inject(Meta);
-  private readonly destroyRef = inject(DestroyRef);
   private readonly origin = inject(DOCUMENT).location.origin;
 
   readonly correspondences = signal<readonly Correspondence[] | null>(null);
@@ -48,17 +60,25 @@ export class LettersHomeComponent implements OnInit {
   readonly isChecking = signal(true);
   readonly invite = signal<InviteDraft | null>(null);
   readonly inviteUrl = signal('');
+  readonly isCopied = signal(false);
   readonly dateOf = dateOf;
+  readonly initialOf = initialOf;
+  readonly stackOf = stackOf;
+  readonly waitingLine = waitingLine;
+  readonly greetingLine = computed(() => {
+    const me = this.letters.me();
+    const greeting = greetingFor(new Date());
+    return me === null ? `${greeting}.` : `${greeting}, ${me.displayName}.`;
+  });
 
   constructor() {
     effect(() => {
-      if (this.letters.session() !== null) untracked(() => void this.load());
+      if (this.letters.session() === null) untracked(() => this.correspondences.set(null));
+      else untracked(() => void this.load());
     });
   }
 
   ngOnInit(): void {
-    const tag = this.meta.addTag(ROBOTS_META);
-    this.destroyRef.onDestroy(() => tag && this.meta.removeTagElement(tag));
     void this.letters.ensure().finally(() => this.isChecking.set(false));
   }
 
@@ -77,11 +97,6 @@ export class LettersHomeComponent implements OnInit {
     this.letters.githubSignIn('/letter');
   }
 
-  async signOut(): Promise<void> {
-    await this.letters.signOut();
-    this.correspondences.set(null);
-  }
-
   openInvite(kind: InviteKind): void {
     this.error.set('');
     this.inviteUrl.set('');
@@ -90,6 +105,7 @@ export class LettersHomeComponent implements OnInit {
   }
 
   closeInvite(): void {
+    this.isCopied.set(false);
     this.invite.set(null);
     this.inviteUrl.set('');
   }
@@ -114,6 +130,33 @@ export class LettersHomeComponent implements OnInit {
       this.error.set(MESSAGE_UNREACHABLE);
     } finally {
       this.isBusy.set(false);
+    }
+  }
+
+  /** The other person's ink, as the thread will show it. */
+  inkOf(entry: Correspondence): Ink {
+    return inksOf(this.letters.me()?.handle ?? '', entry.with.handle).other;
+  }
+
+  waitingOf(count: number): string {
+    return count === 1 ? 'a letter waiting' : `${count} letters waiting`;
+  }
+
+  monthOf(iso: string | null): string {
+    return iso === null ? '' : new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }).toUpperCase();
+  }
+
+  yearOf(iso: string | null): string {
+    return iso === null ? '' : String(new Date(iso).getFullYear());
+  }
+
+  async copyInvite(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(this.inviteUrl());
+      this.isCopied.set(true);
+      setTimeout(() => this.isCopied.set(false), COPIED_MS);
+    } catch {
+      // No clipboard (an old browser or a denied permission): the link stays selectable in the field.
     }
   }
 
