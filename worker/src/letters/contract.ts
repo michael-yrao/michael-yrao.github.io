@@ -6,6 +6,7 @@ export type LetterInk = (typeof LETTER_INKS)[number];
 export const LETTER_ENVELOPES = ['cream', 'kraft', 'airmail', 'blush', 'sage', 'slate', 'night', 'linen'] as const;
 export type LetterEnvelope = (typeof LETTER_ENVELOPES)[number];
 export const MAX_LETTER_NAME_CHARS = 120;
+export const MAX_PLACE_CHARS = 60;
 
 export function isLetterInk(value: unknown): value is LetterInk {
   return (LETTER_INKS as readonly unknown[]).includes(value);
@@ -53,15 +54,54 @@ export function letterSlug(name: string): string {
   return name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
 }
 
-/** Why a letter can't be sent under this name, or null when it can. */
-export type LetterNameProblem = 'needs-name' | 'bad-name' | 'long-name';
+/**
+ * A letter's name is optional. When there is one it must be short, fit inside `> [name]`, and not
+ * end in a date: a name ending in a date could take the link of a letter called by its dateline.
+ */
+export type LetterNameProblem = 'bad-name' | 'long-name' | 'dateline-name';
 export function letterNameProblem(name: string): LetterNameProblem | null {
   const trimmed = name.trim();
-  if (trimmed === '') return 'needs-name';
+  if (trimmed === '') return null;
   if (trimmed.length > MAX_LETTER_NAME_CHARS) return 'long-name';
   // Brackets would end the name early inside `> [name]`; a name needs a letter or digit to link to.
   if (/[[\]\r\n]/.test(trimmed) || letterSlug(trimmed) === '') return 'bad-name';
+  if (isDatelineShaped(trimmed)) return 'dateline-name';
   return null;
+}
+
+/** Why a letter can't say it was written from this place, or null when it can (an empty place is fine). */
+export function placeProblem(place: string): 'bad-place' | null {
+  const trimmed = place.trim();
+  // The place sits inside `> [carol, Lisbon, 2026-01-02]`, so brackets and line breaks would break it.
+  return trimmed.length > MAX_PLACE_CHARS || /[[\]\r\n]/.test(trimmed) ? 'bad-place' : null;
+}
+
+/**
+ * What a letter without a name is called: who wrote it, where from, and the day it was written by
+ * the writer's own calendar, as `carol, Lisbon, 2026-01-02` (`carol, 2026-01-02` with no place).
+ * A second letter from one writer, one place and one day adds `, 2`. This neutral form is the same
+ * for both people and is what quotes cite and links slug; the site words it for whoever is reading
+ * ("your letter from Lisbon", "Carol's letter from Lisbon"). It is slugged, never parsed back, so a
+ * comma inside a place does no harm.
+ */
+export function datelineReference(author: string, place: string, writtenOn: string, sameDay: number): string {
+  const parts = [author, place.trim(), writtenOn].filter((part) => part !== '');
+  return parts.join(', ') + (sameDay > 1 ? `, ${sameDay}` : '');
+}
+
+/** True when a name's slug ends in a date, the way every dateline's does. */
+export function isDatelineShaped(name: string): boolean {
+  return /(?:^|-)\d{4}-\d{2}-\d{2}(?:-\d+)?$/.test(letterSlug(name));
+}
+
+/** What quotes and links call a sent letter: its name when it has one, otherwise its dateline. */
+export function letterReference(
+  letter: Pick<Letter, 'author' | 'title' | 'place' | 'writtenOn' | 'sameDay' | 'sentAt' | 'createdAt'>,
+): string {
+  const name = letter.title.trim();
+  if (name !== '') return name;
+  const day = letter.writtenOn ?? (letter.sentAt ?? letter.createdAt).slice(0, 10);
+  return datelineReference(letter.author, letter.place, day, letter.sameDay ?? 1);
 }
 
 export interface LetterPerson { handle: string; displayName: string; ink: LetterInk | null }
@@ -92,9 +132,17 @@ export interface Letter {
   readAt: string | null;
   /** The ink it was sealed in (fixed at send), or for a draft the author's ink now; null when never chosen. */
   ink: LetterInk | null;
+  /** Where the writer says it was written from; '' when they didn't say. */
+  place: string;
+  /** The day it was written by the writer's calendar (YYYY-MM-DD), fixed at send; null for a draft. */
+  writtenOn: string | null;
+  /** 1 for the writer's first letter from that place that day, 2 for the second...; null for a draft. */
+  sameDay: number | null;
 }
 export interface ThreadResponse { with: LetterPerson; me: LetterPerson; letters: Letter[] }
-export interface DraftInput { title: string; body: string }
+export interface DraftInput { title: string; body: string; place: string }
+/** The writer's own date when they seal it; the Worker takes it within a day of its own. */
+export interface SendRequest { writtenOn: string }
 export interface LetterResponse { letter: Letter }
 export type InviteKind = 'new-account' | 'add-device' | 'correspond';
 export interface InviteCreateRequest { kind: InviteKind; displayName: string; handle: string }

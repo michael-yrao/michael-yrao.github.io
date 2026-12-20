@@ -6,10 +6,10 @@ import { MarkupBlock, blocksOf } from '../../shared/markup/blocks';
 import { letterSlug } from './letters-contract';
 
 /**
- * A letter that may be quoted: who wrote it, in which ink (a quote keeps its writer's hand), the name
- * it was sent under and the last segment of its link.
+ * A letter that may be quoted: who wrote it, in which ink (a quote keeps its writer's hand), how it
+ * is called for this reader (its name, or "the letter from Lisbon, January 2") and its link.
  */
-export interface QuoteSource { writer: string; color: string; title: string; path: string }
+export interface QuoteSource { writer: string; color: string; words: string; isName: boolean; path: string }
 
 /** A letter body rendered from its markup: text nodes only, quotes captioned with a link to the letter they cite. */
 @Component({
@@ -51,7 +51,14 @@ export interface QuoteSource { writer: string; color: string; title: string; pat
             </blockquote>
             @if (cited !== null) {
               <figcaption>
-                <a [routerLink]="['/letter', person(), cited.path]">{{ cited.writer }} wrote, in <cite>{{ cited.title }}</cite></a>
+                <a [routerLink]="['/letter', person(), cited.path]"
+                  >{{ cited.writer }} wrote, in
+                  @if (cited.isName) {
+                    <cite>{{ cited.words }}</cite>
+                  } @else {
+                    {{ cited.words }}
+                  }</a
+                >
               </figcaption>
             } @else if (block.source !== null) {
               <figcaption>from <cite>{{ block.source }}</cite></figcaption>
@@ -69,12 +76,12 @@ export class LetterBodyComponent {
   readonly body = input.required<string>();
   /** The other person's handle: quote captions link into this pair's letters. */
   readonly person = input.required<string>();
-  /** The pair's sent letters by `letterSlug` of their name, for the caption, ink and link of each quote. */
+  /** The pair's sent letters by `letterSlug` of their reference, for the caption, ink and link of each quote. */
   readonly sources = input<ReadonlyMap<string, QuoteSource>>(new Map());
 
   readonly blocks = computed(() => blocksOf(this.body(), { quotes: true }));
 
-  /** The letter a quote cites, matched by name as a reference: `[the lake!]` finds "The lake". */
+  /** The letter a quote cites, matched by reference: `[the lake!]` finds "The lake", `[Carol, lisbon, 2026-01-02]` her dateline. */
   sourceOf(name: string | null): QuoteSource | null {
     return name === null ? null : (this.sources().get(letterSlug(name)) ?? null);
   }

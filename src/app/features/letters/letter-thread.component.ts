@@ -19,17 +19,23 @@ import { map } from 'rxjs';
 import { quoteMarkup } from '../../shared/markup/blocks';
 import { TouchPoint, swipeDirection } from '../../shared/utils/swipe';
 import { LetterBodyComponent, QuoteSource } from './letter-body.component';
-import { Letter, LetterNameProblem, LetterResponse, ThreadResponse } from './letters-contract';
+import { Letter, LetterNameProblem, LetterResponse, SendRequest, ThreadResponse, letterReference } from './letters-contract';
 import { LettersDeskComponent } from './letters-desk.component';
 import { LettersSessionService } from './letters-session.service';
 import {
+  DATE_REFUSAL,
+  DAY_FULL,
   NAME_MESSAGES,
   NAME_TAKEN,
+  PLACE_REFUSAL,
   STATUS_CONFLICT,
   STATUS_TOO_MANY,
   STATUS_UNPROCESSABLE,
   authorName,
+  capitalized,
+  citedWords,
   dateOf,
+  datelineOf,
   draftsOf,
   excerptOf,
   initialOf,
@@ -41,9 +47,14 @@ import {
   letterNamed,
   letterPath,
   lettersBeside,
+  localDateOf,
   longDateOf,
   nameRefusal,
   newestFirst,
+  nextDateline,
+  placeRefusal,
+  referenceWords,
+  slipHeadOf,
   timeBetween,
 } from './letters-view';
 
@@ -62,6 +73,8 @@ const MESSAGE_UNREACHABLE = "Couldn't reach the server.";
 const MESSAGE_SAVE_FAILED = "Couldn't keep it. Your words are still here.";
 const MESSAGE_TOO_MANY = 'Too many saves at once. Wait a minute.';
 const MESSAGE_EMPTY = 'Write something before sealing it.';
+/** The place last written from, offered on the next letter: people mostly write from where they wrote last. */
+const PLACE_KEY = 'po-letters-place';
 
 /** The send refusal as words: a quote that is not in the letter it cites names that letter. */
 async function sendFailure(response: Response): Promise<string> {
@@ -71,9 +84,12 @@ async function sendFailure(response: Response): Promise<string> {
     const body = (await response.json()) as { error?: string; name?: string };
     if (body.error === 'empty-letter') return MESSAGE_EMPTY;
     if (body.error === 'name-taken') return NAME_TAKEN;
+    if (body.error === 'bad-place') return PLACE_REFUSAL;
+    if (body.error === 'bad-date') return DATE_REFUSAL;
+    if (body.error === 'day-full') return DAY_FULL;
     if (body.error !== undefined && body.error in NAME_MESSAGES) return NAME_MESSAGES[body.error as LetterNameProblem];
     if (body.error === 'bad-quote') {
-      return `A quote doesn't match a letter named “${body.name ?? ''}” word for word, or no letter has that name.`;
+      return `A quote doesn't match “${body.name ?? ''}” word for word, or no letter is called that.`;
     }
   } catch {
     // fall through
@@ -95,14 +111,30 @@ function prefersStillness(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-/** The composer's working copy; `id` is null until the draft is first kept. */
-interface Composer { id: string | null; title: string; body: string }
+/** The composer's working copy; `id` is null until the draft is first kept. The title is the optional name. */
+interface Composer { id: string | null; title: string; body: string; place: string }
+
+function lastPlace(): string {
+  try {
+    return localStorage.getItem(PLACE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function rememberPlace(place: string): void {
+  try {
+    localStorage.setItem(PLACE_KEY, place.trim());
+  } catch {
+    // Without storage the next letter's place starts empty; nothing else depends on it.
+  }
+}
 
 @Component({
   selector: 'app-letter-thread',
   imports: [RouterLink, LetterBodyComponent, LettersDeskComponent],
   templateUrl: './letter-thread.component.html',
-  styleUrls: ['./letter-thread.component.scss', './letter-writing.scss'],
+  styleUrls: ['./letter-thread.component.scss', './letter-reading.scss', './letter-writing.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '(document:keydown)': 'onShortcut($event)',
@@ -158,7 +190,7 @@ export class LetterThreadComponent implements OnInit {
     const thread = this.thread();
     return inksOf(thread?.me ?? { handle: '', ink: null }, thread?.with ?? { handle: '', ink: null });
   });
-  /** Each sent letter by name: who wrote it ("You" or their name), its ink and its link, for quotes of it. */
+  /** Each sent letter by reference: who wrote it ("You" or their name), its ink, how to call it and its link, for quotes of it. */
   readonly sources = computed(() => {
     const sources = new Map<string, QuoteSource>();
     const thread = this.thread();
@@ -167,9 +199,30 @@ export class LetterThreadComponent implements OnInit {
       const path = letterPath(letter);
       if (path === '') continue;
       const writer = letter.author === thread.me.handle ? 'You' : thread.with.displayName;
-      sources.set(path, { writer, color: this.inkOf(letter), title: letterLabel(letter), path });
+      const isName = letter.title.trim() !== '';
+      sources.set(path, { writer, color: this.inkOf(letter), words: citedWords(letter), isName, path });
     }
     return sources;
+  });
+  /**
+   * What the letter being sealed will be called, by each of the two people: its name, or its
+   * dateline as each will read it. The ordinal is the Worker's rule applied to the letters on hand.
+   */
+  readonly sealWords = computed(() => {
+    const thread = this.thread();
+    const draft = this.composer();
+    if (thread === null || draft === null) return null;
+    const writtenOn = localDateOf(new Date());
+    const { sameDay } = nextDateline(thread.letters, thread.me.handle, draft.place, writtenOn);
+    const letter: Letter = {
+      id: '', number: null, status: 'sent', author: thread.me.handle, title: draft.title, body: '', place: draft.place,
+      createdAt: '', updatedAt: '', sentAt: null, readAt: null, ink: null, writtenOn, sameDay,
+    };
+    return {
+      mine: referenceWords(letter, thread.me, thread.with),
+      theirs: referenceWords(letter, thread.with, thread.me),
+      isName: draft.title.trim() !== '',
+    };
   });
   readonly pairLine = computed(() => {
     const letters = this.chronological();
@@ -191,6 +244,7 @@ export class LetterThreadComponent implements OnInit {
   readonly today = longDateOf(new Date().toISOString());
   readonly letterLabel = letterLabel;
   readonly letterPath = letterPath;
+  readonly datelineOf = datelineOf;
   readonly dateOf = dateOf;
   readonly longDateOf = longDateOf;
   readonly excerptOf = excerptOf;
@@ -245,6 +299,18 @@ export class LetterThreadComponent implements OnInit {
     return this.isMine(letter) ? this.inks().me.color : this.inks().other.color;
   }
 
+  /** How this reader calls a sent letter, opening a line: "Your letter from New York, January 5". */
+  wordsFor(letter: Letter): string {
+    const thread = this.thread();
+    return thread === null ? '' : capitalized(referenceWords(letter, thread.me, thread.with));
+  }
+
+  readonly slipHead = (letter: Letter) => slipHeadOf(letter);
+
+  isNamed(letter: Letter): boolean {
+    return letter.title.trim() !== '';
+  }
+
   /** The wait before letter `index` of the thread, in words. */
   gapBefore(index: number): string {
     const letters = this.chronological();
@@ -256,11 +322,11 @@ export class LetterThreadComponent implements OnInit {
   // ---- composing ----
 
   write(): void {
-    this.openComposer({ id: null, title: '', body: '' });
+    this.openComposer({ id: null, title: '', body: '', place: lastPlace() });
   }
 
   editDraft(draft: Letter): void {
-    this.openComposer({ id: draft.id, title: draft.title, body: draft.body });
+    this.openComposer({ id: draft.id, title: draft.title, body: draft.body, place: draft.place });
     this.keptAt.set(new Date(draft.updatedAt));
   }
 
@@ -288,7 +354,7 @@ export class LetterThreadComponent implements OnInit {
   }
 
   /** Keeps the composer's copy current, so a quote or a route change never loses typing, and schedules a keep. */
-  onType(field: 'title' | 'body', value: string): void {
+  onType(field: 'title' | 'body' | 'place', value: string): void {
     this.composer.update((draft) => (draft === null ? null : { ...draft, [field]: value }));
     this.isDirty.set(true);
     this.scheduleAutosave();
@@ -305,9 +371,9 @@ export class LetterThreadComponent implements OnInit {
     const letter = this.open();
     const text = this.selection().trim();
     if (letter === null || text === '') return;
-    const quote = quoteMarkup(letter.title, text);
+    const quote = quoteMarkup(letterReference(letter), text);
     const textarea = this.bodyField();
-    const current = this.composer() ?? { id: null, title: '', body: '' };
+    const current = this.composer() ?? { id: null, title: '', body: '', place: lastPlace() };
     const caret = textarea?.selectionStart ?? current.body.length;
     const placed = insertQuote(current.body, caret, quote);
     this.composer.set({ ...current, body: placed.body });
@@ -329,7 +395,7 @@ export class LetterThreadComponent implements OnInit {
     return this.keep(draft);
   }
 
-  /** The first press of Seal & send asks; sending happens on the answer. A missing or used name is caught here first. */
+  /** The first press of Seal & send asks, offering an optional name; sending happens on the answer. */
   askToSeal(): void {
     const draft = this.composer();
     if (draft === null) return;
@@ -342,11 +408,12 @@ export class LetterThreadComponent implements OnInit {
     this.confirming.set('seal');
   }
 
-  /** Why this draft can't be sealed yet, in words (its name, then its body); null when it can. */
+  /** Why this draft can't be sealed yet, in words (its place, its body, then any name); null when it can. */
   private sealRefusal(draft: Composer): string | null {
-    const name = nameRefusal(draft.title, this.thread()?.letters ?? []);
-    if (name !== null) return name;
-    return draft.body.trim() === '' ? MESSAGE_EMPTY : null;
+    const place = placeRefusal(draft.place);
+    if (place !== null) return place;
+    if (draft.body.trim() === '') return MESSAGE_EMPTY;
+    return nameRefusal(draft.title, this.thread()?.letters ?? []);
   }
 
   async send(): Promise<void> {
@@ -358,20 +425,24 @@ export class LetterThreadComponent implements OnInit {
       await this.saving;
       const draft = this.composer();
       if (draft === null) return;
+      // A refusal leaves the question open: the name it offers is usually what needs changing.
       const refusal = this.sealRefusal(draft);
       if (refusal !== null) {
-        this.confirming.set(null);
         this.error.set(refusal);
         return;
       }
       const saved = await this.keep(draft);
       if (saved === null) return;
-      const response = await this.letters.request(`drafts/${saved.id}/send`, { method: 'POST' });
+      const request: SendRequest = { writtenOn: localDateOf(new Date()) };
+      const response = await this.letters.request(`drafts/${saved.id}/send`, {
+        method: 'POST',
+        body: JSON.stringify(request),
+      });
       if (!response.ok) {
-        this.confirming.set(null);
         this.error.set(await sendFailure(response));
         return;
       }
+      rememberPlace(draft.place);
       const sent = ((await response.json()) as LetterResponse).letter;
       if (!prefersStillness()) {
         // The sheet folds up to its top edge, where the seal is pressed: bring that edge into view.
@@ -574,7 +645,7 @@ export class LetterThreadComponent implements OnInit {
       const isNew = draft.id === null;
       const response = await this.letters.request(
         isNew ? `with/${encodeURIComponent(this.person())}/drafts` : `drafts/${draft.id}`,
-        { method: isNew ? 'POST' : 'PUT', body: JSON.stringify({ title: draft.title, body: draft.body }) },
+        { method: isNew ? 'POST' : 'PUT', body: JSON.stringify({ title: draft.title, body: draft.body, place: draft.place }) },
       );
       if (!response.ok) {
         this.error.set(response.status === STATUS_TOO_MANY ? MESSAGE_TOO_MANY : MESSAGE_SAVE_FAILED);
@@ -584,7 +655,8 @@ export class LetterThreadComponent implements OnInit {
       this.replace(saved);
       const current = this.composer();
       // Words typed while this keep was in flight stay unkept; the next keep carries them.
-      const isCurrent = current !== null && current.title === draft.title && current.body === draft.body;
+      const isCurrent =
+        current !== null && current.title === draft.title && current.body === draft.body && current.place === draft.place;
       this.composer.update((now) => (now === null ? null : { ...now, id: saved.id }));
       this.keptAt.set(new Date());
       if (isCurrent) this.isDirty.set(false);

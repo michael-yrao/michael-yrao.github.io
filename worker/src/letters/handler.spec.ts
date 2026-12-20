@@ -132,14 +132,21 @@ async function signIn(state: Setup, ...people: Person[]): Promise<void> {
 let drafted = 0;
 
 /** A new draft; with no title given it gets a name no other letter in the spec has. */
-async function draft(state: Setup, as: Person, withHandle: string, body: string, title = `Letter ${++drafted}`): Promise<string> {
-  const response = await state.call('POST', `with/${withHandle}/drafts`, { as, body: { title, body } });
+async function draft(
+  state: Setup,
+  as: Person,
+  withHandle: string,
+  body: string,
+  title = `Letter ${++drafted}`,
+  place = '',
+): Promise<string> {
+  const response = await state.call('POST', `with/${withHandle}/drafts`, { as, body: { title, body, place } });
   expect(response.status).toBe(200);
   return ((await response.json()) as LetterResponse).letter.id;
 }
 
-async function send(state: Setup, as: Person, id: string): Promise<Response> {
-  return state.call('POST', `drafts/${id}/send`, { as });
+async function send(state: Setup, as: Person, id: string, writtenOn?: string): Promise<Response> {
+  return state.call('POST', `drafts/${id}/send`, { as, ...(writtenOn === undefined ? {} : { body: { writtenOn } }) });
 }
 
 async function thread(state: Setup, as: Person, withHandle: string): Promise<ThreadResponse> {
@@ -365,11 +372,12 @@ describe('letters: quotes', () => {
 });
 
 describe('letters: names', () => {
-  it('refuses to send a letter with no name, or one a link or a quote could not carry', async () => {
+  it('refuses a name a link or a quote could not carry, or one that could pass for a dateline', async () => {
     const state = setup();
     await signIn(state, ME);
     for (const [title, error] of [
-      ['   ', 'needs-name'],
+      ['Notes, 2026-01-02', 'dateline-name'],
+      ['michael, Lisbon, 2026-12-20, 2', 'dateline-name'],
       ['See [this]', 'bad-name'],
       ['…', 'bad-name'],
       ['x'.repeat(121), 'long-name'],
@@ -412,6 +420,78 @@ describe('letters: names', () => {
     const stored = JSON.stringify(state.db.rowsOf('letters'));
     expect(stored).not.toContain(SECRET_PHRASE);
     expect(state.db.rowsOf('letters')[0]?.['name_key']).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe('letters: datelines', () => {
+  const sent = async (response: Response) => {
+    expect(response.status).toBe(200);
+    return ((await response.json()) as LetterResponse).letter;
+  };
+
+  it('sends a letter without a name under its dateline, counting same-place letters of one day', async () => {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    const first = await sent(await send(state, ME, await draft(state, ME, 'alice', 'One.', '', 'Lisbon'), '2026-12-21'));
+    expect(first).toMatchObject({ title: '', place: 'Lisbon', writtenOn: '2026-12-21', sameDay: 1 });
+    const second = await sent(await send(state, ME, await draft(state, ME, 'alice', 'Two.', ' ', 'lisbon'), '2026-12-21'));
+    expect(second).toMatchObject({ writtenOn: '2026-12-21', sameDay: 2 });
+    const porto = await sent(await send(state, ME, await draft(state, ME, 'alice', 'Three.', '', 'Porto'), '2026-12-21'));
+    expect(porto.sameDay).toBe(1);
+    // Alice's dateline is hers: her letter from Lisbon that day is her first.
+    const hers = await sent(await send(state, ALICE, await draft(state, ALICE, 'michael', 'Four.', '', 'Lisbon'), '2026-12-21'));
+    expect(hers.sameDay).toBe(1);
+    // A named letter is called by its name and takes no ordinal, but keeps its day and place.
+    const named = await sent(await send(state, ME, await draft(state, ME, 'alice', 'Five.', 'Pears', 'Lisbon'), '2026-12-21'));
+    expect(named).toMatchObject({ writtenOn: '2026-12-21', sameDay: null, place: 'Lisbon' });
+  });
+
+  it("takes the writer's own date within a day of the Worker's, and the UTC date when the page sends none", async () => {
+    const state = setup();
+    await signIn(state, ME);
+    for (const day of ['2026-12-19', '2026-12-21']) {
+      expect((await sent(await send(state, ME, await draft(state, ME, 'alice', day, ''), day))).writtenOn).toBe(day);
+    }
+    expect((await sent(await send(state, ME, await draft(state, ME, 'alice', 'None.', '')))).writtenOn).toBe('2026-12-20');
+    for (const day of ['2026-12-22', '2026-12-18', '2026-02-30', 'tomorrow', '2026-12-20T00:00']) {
+      const response = await send(state, ME, await draft(state, ME, 'alice', 'Bad.', ''), day);
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ error: 'bad-date' });
+    }
+  });
+
+  it('refuses a place that would break a quote, and keeps the place out of D1', async () => {
+    const state = setup();
+    await signIn(state, ME);
+    for (const place of ['Lisbon [old town]', 'x'.repeat(61)]) {
+      const response = await send(state, ME, await draft(state, ME, 'alice', 'Words.', '', place));
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ error: 'bad-place' });
+    }
+    await sent(await send(state, ME, await draft(state, ME, 'alice', 'Words.', '', SECRET_PHRASE)));
+    expect(JSON.stringify(state.db.rowsOf('letters'))).not.toContain(SECRET_PHRASE);
+  });
+
+  it('lets a reply quote an unnamed letter by its dateline, and only by the right one', async () => {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    await sent(await send(state, ME, await draft(state, ME, 'alice', 'The pears are ripe.', '', 'Lisbon'), '2026-12-20'));
+    await sent(await send(state, ME, await draft(state, ME, 'alice', 'And the figs.', '', 'Lisbon'), '2026-12-20'));
+    const right = '> [michael, Lisbon, 2026-12-20, 2] the figs\n\nGood.';
+    expect((await send(state, ALICE, await draft(state, ALICE, 'michael', right, ''))).status).toBe(200);
+    const wrong = '> [Michael, lisbon, 2026-12-20] the figs\n\nNo.';
+    const refused = await send(state, ALICE, await draft(state, ALICE, 'michael', wrong, ''));
+    expect(refused.status).toBe(422);
+    expect(await refused.json()).toMatchObject({ error: 'bad-quote', name: 'Michael, lisbon, 2026-12-20' });
+  });
+
+  it('gives two unnamed letters sealed at once from one place different ordinals', async () => {
+    const state = setup();
+    await signIn(state, ME);
+    const one = await draft(state, ME, 'alice', 'A.', '', 'Leeds');
+    const two = await draft(state, ME, 'alice', 'B.', '', 'Leeds');
+    const letters = await Promise.all([send(state, ME, one, '2026-12-20'), send(state, ME, two, '2026-12-20')].map(async (r) => sent(await r)));
+    expect(letters.map((letter) => letter.sameDay).sort()).toEqual([1, 2]);
   });
 });
 
