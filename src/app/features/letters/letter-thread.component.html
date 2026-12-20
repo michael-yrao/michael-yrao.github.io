@@ -1,0 +1,155 @@
+<div class="page">
+  @if (isSignedOut() && letters.session() === null) {
+    <section class="card">
+      <p>Sign in to read these letters.</p>
+      <a class="button" routerLink="/letter">Go to sign in</a>
+    </section>
+  }
+
+  @if (thread(); as t) {
+    <nav class="crumbs" aria-label="Letters">
+      <a routerLink="/letter">Letters</a>
+      <span aria-hidden="true">/</span>
+      @if (open() === null) {
+        <span aria-current="page">{{ t.with.displayName }}</span>
+      } @else {
+        <a [routerLink]="['/letter', person()]">{{ t.with.displayName }}</a>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">Letter {{ open()?.number }}</span>
+      }
+    </nav>
+
+    @if (open(); as letter) {
+      <article class="letter" (touchstart)="onTouchStart($event)" (touchend)="onTouchEnd($event)">
+        <p class="letter__meta muted">
+          Letter {{ letter.number }} · from {{ authorOf(letter) }} · {{ dateOf(letter.sentAt) }}
+        </p>
+        <h1 class="letter__title">{{ letterLabel(letter) }}</h1>
+        <div class="letter__text">
+          <app-letter-body [body]="letter.body" [person]="person()" />
+        </div>
+        <div class="letter__tools">
+          <button
+            class="button"
+            type="button"
+            [disabled]="selection() === ''"
+            [attr.title]="selection() === '' ? 'Select words in the letter to quote them' : 'Quote the selected words'"
+            (mousedown)="$event.preventDefault()"
+            (click)="quoteSelection()"
+          >
+            Quote selection
+          </button>
+          @if (composer() === null) {
+            <button class="button" type="button" (click)="write()">Reply</button>
+          }
+        </div>
+        <div class="letter__turn">
+          @if (beside().previous !== null) {
+            <button class="turn" type="button" aria-label="Previous letter" title="Previous letter" (click)="turnPage('previous')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 5l-7 7 7 7" /></svg>
+            </button>
+          }
+          @if (beside().next !== null) {
+            <button class="turn turn--next" type="button" aria-label="Next letter" title="Next letter" (click)="turnPage('next')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 5l7 7-7 7" /></svg>
+            </button>
+          }
+        </div>
+      </article>
+    } @else {
+      <header class="head">
+        <h1 class="head__title">{{ t.with.displayName }}</h1>
+        @if (composer() === null) {
+          <button class="button button--primary" type="button" (click)="write()">Write a letter</button>
+        }
+      </header>
+
+      @if (drafts().length > 0) {
+        <section aria-label="Your drafts">
+          <h2 class="section-title">Drafts</h2>
+          <ul class="list">
+            @for (draft of drafts(); track draft.id) {
+              <li>
+                <button class="item" type="button" (click)="editDraft(draft)">
+                  <span class="item__title">{{ letterLabel(draft) }}</span>
+                  <span class="muted">Draft · edited {{ dateOf(draft.updatedAt) }}</span>
+                </button>
+              </li>
+            }
+          </ul>
+        </section>
+      }
+
+      @if (sent().length === 0) {
+        <p class="muted">No letters yet. Write the first one.</p>
+      } @else {
+        <ul class="list" aria-label="Letters">
+          @for (letter of sent(); track letter.id) {
+            <li>
+              <a class="item" [routerLink]="['/letter', person(), letter.number]">
+                <span class="item__title">
+                  <span class="item__number">{{ letter.number }}</span>
+                  {{ letterLabel(letter) }}
+                  @if (isUnread(letter)) {
+                    <span class="item__unread" aria-label="unread"></span>
+                  }
+                </span>
+                <span class="muted">from {{ authorOf(letter) }} · {{ dateOf(letter.sentAt) }}</span>
+              </a>
+            </li>
+          }
+        </ul>
+      }
+    }
+
+    @if (composer(); as draft) {
+      <form class="composer" aria-label="Your letter" (submit)="$event.preventDefault(); send()">
+        <p class="muted composer__to">To {{ t.with.displayName }}{{ draft.id === null ? '' : ' · draft saved' }}</p>
+        <input
+          class="field"
+          type="text"
+          maxlength="200"
+          placeholder="Title (optional)"
+          aria-label="Title"
+          [value]="draft.title"
+          (input)="onType('title', $any($event.target).value)"
+        />
+        <textarea
+          #body
+          class="field composer__body"
+          placeholder="Dear {{ t.with.displayName }},"
+          aria-label="Letter"
+          maxlength="50000"
+          [value]="draft.body"
+          (input)="onType('body', body.value); autosize(body)"
+        ></textarea>
+        @if (isKeyOpen()) {
+          <dl class="key">
+            <dt><code>&gt; [3] words</code></dt>
+            <dd>a quote of letter 3 (select words in a letter and press <em>Quote selection</em>)</dd>
+            <dt><code>## Heading</code></dt>
+            <dd>a heading</dd>
+            <dt><code>**bold**</code> <code>*italic*</code></dt>
+            <dd><strong>bold</strong> <em>italic</em></dd>
+            <dt><code>- item</code></dt>
+            <dd>a list</dd>
+            <dt>a blank line</dt>
+            <dd>a new paragraph</dd>
+          </dl>
+        }
+        <p class="muted">A sent letter can't be changed, so a quote of it always shows what was written.</p>
+        <div class="composer__actions">
+          <button class="button button--primary" type="submit" [disabled]="isBusy()">Send</button>
+          <button class="button" type="button" [disabled]="isBusy()" (click)="saveDraft()">Save draft</button>
+          <button class="button" type="button" [attr.aria-expanded]="isKeyOpen()" (click)="toggleKey()">Formatting</button>
+          <button class="button" type="button" (click)="closeComposer()">Close</button>
+          <button class="button button--danger" type="button" [disabled]="isBusy()" (click)="deleteDraft()">Discard</button>
+        </div>
+      </form>
+    }
+  }
+
+  @if (error() !== '') {
+    <p class="error" role="alert">{{ error() }}</p>
+  }
+</div>

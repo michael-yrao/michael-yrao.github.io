@@ -1,0 +1,98 @@
+<div class="page">
+  <header class="head">
+    <h1 class="head__title">Letters</h1>
+    @if (letters.me(); as me) {
+      <span class="muted">Signed in as {{ me.displayName }}</span>
+      <button class="button" type="button" (click)="signOut()">Sign out</button>
+    }
+  </header>
+
+  @if (letters.session() === null) {
+    @if (!isChecking()) {
+      <section class="card signin" aria-label="Sign in">
+        <p>Letters are private between the two people writing them. Sign in to read yours.</p>
+        <div class="signin__actions">
+          <button class="button button--primary" type="button" [disabled]="isBusy()" (click)="passkeySignIn()">Sign in with a passkey</button>
+          <button class="button" type="button" (click)="githubSignIn()">Sign in with GitHub</button>
+        </div>
+        <p class="muted">New here? Open the invite link you were sent.</p>
+      </section>
+    }
+  } @else {
+    @if (correspondences(); as list) {
+      @if (list.length === 0) {
+        <p class="muted">No one to write to yet.</p>
+      } @else {
+        <ul class="people">
+          @for (entry of list; track entry.with.handle) {
+            <li>
+              <a class="person" [routerLink]="['/letter', entry.with.handle]">
+                <span class="person__name">
+                  {{ entry.with.displayName }}
+                  @if (entry.unreadCount > 0) {
+                    <span class="person__unread" [attr.aria-label]="entry.unreadCount + ' unread'">{{ entry.unreadCount }}</span>
+                  }
+                </span>
+                <span class="muted">
+                  @if (entry.sentCount === 0) {
+                    No letters yet
+                  } @else {
+                    {{ entry.sentCount }} {{ entry.sentCount === 1 ? 'letter' : 'letters' }} · last {{ dateOf(entry.lastSentAt) }}
+                  }
+                </span>
+              </a>
+            </li>
+          }
+        </ul>
+      }
+    }
+
+    <section class="card invites" aria-label="Invites">
+      @if (invite(); as draft) {
+        @if (inviteUrl() === '') {
+          <form class="invite" (submit)="$event.preventDefault(); createInvite(name.value, handle.value)">
+            @switch (draft.kind) {
+              @case ('new-account') {
+                <p>Invite someone new. They open the link once and save a passkey, then you can write to each other.</p>
+              }
+              @case ('correspond') {
+                <p>Invite someone who already has letters, to start writing to each other.</p>
+              }
+              @case ('add-device') {
+                <p>A link that adds a passkey on another device to your account.</p>
+              }
+            }
+            <label class="invite__field" [hidden]="draft.kind !== 'new-account'">
+              <span>Their name</span>
+              <input #name class="field" type="text" maxlength="80" autocomplete="off" (input)="suggestHandle(name.value, handle)" />
+            </label>
+            <label class="invite__field" [hidden]="draft.kind !== 'new-account'">
+              <span>Their handle (their page is /letter/<em>handle</em> for you)</span>
+              <input #handle class="field" type="text" maxlength="32" autocomplete="off" [value]="draft.handle" (input)="handle.dataset['edited'] = 'true'" />
+            </label>
+            <div class="invite__actions">
+              <button class="button button--primary" type="submit" [disabled]="isBusy()">Make link</button>
+              <button class="button" type="button" (click)="closeInvite()">Cancel</button>
+            </div>
+          </form>
+        } @else {
+          <p>Send this link to them yourself. It works once and lasts a week.</p>
+          <input class="field" type="text" readonly [value]="inviteUrl()" aria-label="Invite link" (focus)="$any($event.target).select()" />
+          <button class="button" type="button" (click)="closeInvite()">Done</button>
+        }
+      } @else {
+        <div class="invites__actions">
+          @if (letters.canInvite()) {
+            <button class="button" type="button" (click)="openInvite('new-account')">Invite someone new</button>
+            <button class="button" type="button" (click)="openInvite('correspond')">Invite someone with letters</button>
+          }
+          <button class="button" type="button" (click)="openInvite('add-device')">Add a device</button>
+        </div>
+      }
+    </section>
+  }
+
+  @if (error() !== '') {
+    <p class="error" role="alert">{{ error() }}</p>
+  }
+</div>

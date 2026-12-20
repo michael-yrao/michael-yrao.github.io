@@ -1,0 +1,61 @@
+// Shared by the letters pages: a centred column, sheet cards, quiet buttons and fields.
+$column: 44rem;
+
+@mixin page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xl);
+  max-width: $column;
+  margin: 0 auto;
+  padding: var(--space-2xl) var(--page-gutter);
+}
+
+@mixin card {
+  box-sizing: border-box;
+  padding: var(--space-lg);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+@mixin button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-md);
+  background: var(--color-bg-raised);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  text-decoration: none;
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+}
+
+@mixin field {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--space-sm) var(--space-md);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text);
+  font: inherit;
+}
+
+.error {
+  margin: 0;
+  color: var(--color-hard);
+  font-size: var(--text-sm);
+}
+
+.muted {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}

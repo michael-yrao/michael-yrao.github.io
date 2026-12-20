@@ -1,0 +1,102 @@
+@use 'letters' as letters;
+
+.page {
+  @include letters.page;
+}
+
+.card {
+  @include letters.card;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+
+  p {
+    margin: 0;
+  }
+}
+
+.button {
+  @include letters.button;
+
+  &--primary {
+    color: var(--color-accent);
+    border-color: var(--color-accent);
+  }
+}
+
+.field {
+  @include letters.field;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-md);
+  flex-wrap: wrap;
+
+  &__title {
+    margin: 0;
+    margin-right: auto;
+    font-size: 1.6rem;
+  }
+}
+
+.signin__actions,
+.invites__actions,
+.invite__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.invite {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+
+  &__field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    font-size: var(--text-sm);
+  }
+}
+
+.people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.person {
+  @include letters.card;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  color: var(--color-text);
+  text-decoration: none;
+
+  &:hover {
+    border-color: var(--color-accent);
+  }
+
+  &__name {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    font-weight: 600;
+  }
+
+  &__unread {
+    min-width: 1.4rem;
+    padding: 0 var(--space-xs);
+    border-radius: 999px;
+    background: var(--color-accent);
+    color: var(--color-bg);
+    font-size: var(--text-sm);
+    text-align: center;
+  }
+}

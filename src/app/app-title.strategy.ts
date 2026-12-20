@@ -20,6 +20,7 @@ export const PAGE_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Read one cheat sheet per technique: when to use it, the canonical template, and the pitfalls.',
   interview:
     'Run a practice problem as a live interview with a partner, then keep the debrief.',
+  letter: 'Private letters between two people, each able to quote the other.',
   practice:
     'Browse the LeetCode and NeetCode problems, filter by difficulty, and open a walkthrough or a runnable practice page.',
 };

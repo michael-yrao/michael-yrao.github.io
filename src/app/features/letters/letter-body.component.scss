@@ -1,0 +1,47 @@
+:host {
+  display: block;
+  font-size: 1.05rem;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.body__text {
+  margin: 0 0 var(--space-md);
+  white-space: pre-line;
+}
+
+.body__heading {
+  margin: var(--space-lg) 0 var(--space-sm);
+  font-size: 1.2rem;
+}
+
+.body__list {
+  margin: 0 0 var(--space-md);
+  padding-left: 1.4rem;
+}
+
+.body__quote {
+  margin: 0 0 var(--space-md);
+  padding: var(--space-xs) var(--space-md);
+  border-left: 3px solid var(--color-accent);
+  background: var(--color-bg-raised);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+
+  blockquote {
+    margin: 0;
+    color: var(--color-text-muted);
+  }
+
+  p {
+    margin: 0;
+  }
+
+  figcaption {
+    margin-top: var(--space-xs);
+    font-size: var(--text-sm);
+
+    a {
+      color: var(--color-accent);
+    }
+  }
+}

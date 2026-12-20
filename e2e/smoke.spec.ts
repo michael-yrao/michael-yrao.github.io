@@ -64,3 +64,9 @@ test('the solution page steps forward once', async ({ page }) => {
   await page.getByRole('button', { name: 'Step forward' }).click();
   await expect(page.getByText(/^Step 2 \/ \d+$/)).toBeVisible();
 });
+
+test('the letters page asks a signed-out reader to sign in', async ({ page }) => {
+  await page.goto('/letter');
+  await expect(page.getByRole('heading', { level: 1, name: 'Letters' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in with a passkey' })).toBeVisible();
+});

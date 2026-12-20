@@ -2,6 +2,7 @@ import { Routes } from '@angular/router';
 
 import { progressMatch } from './core/auth/progress-match';
 import { interviewSolutionGuard } from './features/interview/session/interview-solution.guard';
+import { letterThreadMatcher } from './features/letters/letter-thread-matcher';
 import { practiceLeaveGuard } from './features/practice/practice-page/practice-leave.guard';
 import { problemTitleResolver, solutionTitleResolver } from './problem-title.resolver';
 
@@ -170,6 +171,31 @@ export const routes: Routes = [
     title: 'Diary',
     loadComponent: () =>
       import('./features/diary/diary-page.component').then((m) => m.DiaryPageComponent),
+  },
+  {
+    path: 'letter',
+    title: 'Letters',
+    pathMatch: 'full',
+    loadComponent: () =>
+      import('./features/letters/letters-home.component').then((m) => m.LettersHomeComponent),
+  },
+  {
+    path: 'letters',
+    redirectTo: 'letter',
+    pathMatch: 'full',
+  },
+  {
+    path: 'letter/invite/:token',
+    title: 'Letters',
+    loadComponent: () =>
+      import('./features/letters/letter-invite.component').then((m) => m.LetterInviteComponent),
+  },
+  {
+    // `letter/:person` and `letter/:person/:number` as one route, so an open draft survives page turns.
+    matcher: letterThreadMatcher,
+    title: 'Letters',
+    loadComponent: () =>
+      import('./features/letters/letter-thread.component').then((m) => m.LetterThreadComponent),
   },
   {
     path: '**',
