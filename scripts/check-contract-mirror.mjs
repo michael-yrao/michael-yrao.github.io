@@ -10,6 +10,7 @@ const PAIRS = [
   ['worker/src/interviews/contract.ts', 'src/app/features/interview/directory/directory-contract.ts'],
   ['worker/src/coach/contract.ts', 'src/app/core/models/coach.model.ts'],
   ['worker/coach/src/contract.ts', 'src/app/core/models/coach.model.ts'],
+  ['worker/src/letters/contract.ts', 'src/app/features/letters/letters-contract.ts'],
 ];
 
 function readBody(relativePath) {

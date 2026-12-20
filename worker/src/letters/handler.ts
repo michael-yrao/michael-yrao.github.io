@@ -1,0 +1,698 @@
+// The /letters routes: two-person correspondence. Every route but sign-in and invite preview needs a
+// letters session (a bearer token whose SHA-256 hash is a row in `sessions`). A letter or pair the
+// caller is not part of answers 404, never 403, so a stranger cannot even learn that it exists.
+import { sha256Hex } from '../crypto/snapshot';
+import { bearerToken, failure, fetchUser, isRecord, type FetchImpl, type HeaderMap } from '../github/write-file';
+import { gateOrigin, preflight, type PatternSenseEnv } from '../pattern-sense/handler';
+import { backupLetters, type LettersBackupEnv } from './backup';
+import type {
+  CorrespondencesResponse,
+  DraftInput,
+  InviteCreateResponse,
+  InviteKind,
+  InvitePreviewResponse,
+  InviteRedeemResponse,
+  Letter,
+  LetterPerson,
+  LetterResponse,
+  LettersMeResponse,
+  LettersSessionResponse,
+  PasskeyOptionsResponse,
+  ThreadResponse,
+} from './contract';
+import { randomHex } from './encoding';
+import { webAuthnPasskeys, type Passkeys, type Relying } from './passkey';
+import { citedNumbers, isPassageOf, quotesOf } from './quotes';
+import { openLetter, sealLetter } from './seal';
+import {
+  accountByGithub,
+  accountByHandle,
+  accountById,
+  claimInvite,
+  deleteDraft,
+  deleteExpiredChallenges,
+  deleteSession,
+  deleteSessionsOf,
+  insertAccountStatement,
+  insertChallenge,
+  insertDraft,
+  insertInvite,
+  insertPairStatement,
+  insertPasskeyStatement,
+  insertSession,
+  listCorrespondences,
+  markRead,
+  openInvite,
+  pairWith,
+  passkeyById,
+  passkeysOf,
+  releaseInvite,
+  sendDraft,
+  sentLettersNumbered,
+  sessionAccount,
+  takeChallenge,
+  threadLetters,
+  touchPasskey,
+  updateDraft,
+  visibleLetter,
+  type AccountRow,
+  type InviteRow,
+  type LetterRow,
+} from './store';
+
+export const ROUTE_PREFIX = '/letters/';
+
+export const MAX_TITLE_CHARS = 200;
+export const MAX_BODY_CHARS = 50_000;
+export const MAX_NAME_CHARS = 80;
+export const SESSION_DAYS = 30;
+export const INVITE_DAYS = 7;
+export const CHALLENGE_MINUTES = 5;
+
+const MS_PER_MINUTE = 60_000;
+const MS_PER_DAY = 86_400_000;
+const TOKEN_BYTES = 32;
+const HTTP_NO_CONTENT = 204;
+const HTTP_BAD_REQUEST = 400;
+const HTTP_UNAUTHORIZED = 401;
+const HTTP_FORBIDDEN = 403;
+const HTTP_NOT_FOUND = 404;
+const HTTP_METHOD_NOT_ALLOWED = 405;
+const HTTP_CONFLICT = 409;
+const HTTP_UNPROCESSABLE = 422;
+const HTTP_TOO_MANY = 429;
+const HTTP_UNAVAILABLE = 503;
+const NO_STORE = 'no-store';
+const CORS_METHODS = 'GET, POST, PUT, DELETE, OPTIONS';
+const UNKNOWN_IP = 'unknown';
+const HANDLE_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MIN_HANDLE_CHARS = 2;
+const MAX_HANDLE_CHARS = 32;
+/** Path words of the site's /letter routes; a handle can't take one. */
+const RESERVED_HANDLES: ReadonlySet<string> = new Set(['invite', 'new', 'signin', 'settings']);
+const MAX_HANDLE_TRIES = 20;
+const CHALLENGE_SIGN_IN = 'sign-in';
+const CHALLENGE_INVITE = 'invite';
+const INVITE_KINDS: ReadonlySet<string> = new Set<InviteKind>(['new-account', 'add-device', 'correspond']);
+
+export interface LettersLimiter {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
+export interface LettersEnv extends PatternSenseEnv, LettersBackupEnv {
+  readonly LETTERS?: D1Database;
+  readonly LETTERS_KEY?: string;
+  readonly LETTERS_AUTH?: LettersLimiter;
+  readonly LETTERS_WRITES?: LettersLimiter;
+  readonly LETTERS_OPEN_INVITES?: string;
+  readonly OWNER_LOGIN?: string;
+}
+
+export interface LettersDeps {
+  readonly fetchImpl: FetchImpl;
+  readonly ctx: Pick<ExecutionContext, 'waitUntil'>;
+  readonly now?: () => number;
+  readonly passkeys?: Passkeys;
+}
+
+interface Call {
+  readonly request: Request;
+  readonly env: LettersEnv;
+  readonly db: D1Database;
+  readonly key: string;
+  readonly deps: Required<LettersDeps>;
+  readonly cors: HeaderMap;
+  readonly nowIso: string;
+}
+
+interface Signed extends Call {
+  readonly me: AccountRow;
+}
+
+type Handler = (call: Call, param: string) => Promise<Response>;
+type SignedHandler = (call: Signed, param: string) => Promise<Response>;
+
+// ---- small helpers ----
+
+function json(body: unknown, cors: HeaderMap, status = 200): Response {
+  return Response.json(body, { status, headers: { ...cors, 'Cache-Control': NO_STORE } });
+}
+
+function noContent(cors: HeaderMap): Response {
+  return new Response(null, { status: HTTP_NO_CONTENT, headers: cors });
+}
+
+function notFound(cors: HeaderMap): Response {
+  return failure(HTTP_NOT_FOUND, 'not-found', cors);
+}
+
+async function parseJson(request: Request): Promise<unknown> {
+  try {
+    return JSON.parse(await request.text());
+  } catch {
+    return null;
+  }
+}
+
+function isoAfter(nowIso: string, ms: number): string {
+  return new Date(Date.parse(nowIso) + ms).toISOString();
+}
+
+function personOf(account: AccountRow): LetterPerson {
+  return { handle: account.handle, displayName: account.display_name };
+}
+
+export function isHandle(text: string): boolean {
+  return (
+    text.length >= MIN_HANDLE_CHARS &&
+    text.length <= MAX_HANDLE_CHARS &&
+    HANDLE_PATTERN.test(text) &&
+    !RESERVED_HANDLES.has(text)
+  );
+}
+
+function isOwner(env: LettersEnv, account: AccountRow): boolean {
+  const owner = env.OWNER_LOGIN?.toLowerCase();
+  return owner !== undefined && owner !== '' && account.github_login?.toLowerCase() === owner;
+}
+
+function canInvite(env: LettersEnv, account: AccountRow): boolean {
+  return isOwner(env, account) || env.LETTERS_OPEN_INVITES === 'true';
+}
+
+/** The relying party of a passkey ceremony: the calling page's origin (already allow-listed) and its host. */
+function relyingOf(request: Request): Relying {
+  const origin = request.headers.get('Origin') ?? '';
+  return { origin, rpId: new URL(origin).hostname };
+}
+
+async function limit(call: Call, limiter: LettersLimiter | undefined): Promise<Response | null> {
+  if (limiter === undefined) return failure(HTTP_UNAVAILABLE, 'rate-limiter-unavailable', call.cors);
+  const key = call.request.headers.get('cf-connecting-ip') ?? UNKNOWN_IP;
+  const { success } = await limiter.limit({ key });
+  return success ? null : failure(HTTP_TOO_MANY, 'too-many-tries', call.cors);
+}
+
+function scheduleBackup(call: Call): void {
+  call.deps.ctx.waitUntil(backupLetters(call.env, call.db, call.deps.fetchImpl, call.deps.now));
+}
+
+// ---- sessions ----
+
+async function issueSession(call: Call, account: AccountRow): Promise<LettersSessionResponse> {
+  const token = randomHex(TOKEN_BYTES);
+  const expiresAt = isoAfter(call.nowIso, SESSION_DAYS * MS_PER_DAY);
+  await insertSession(call.db, await sha256Hex(token), account.id, call.nowIso, expiresAt);
+  return { token, expiresAt, me: personOf(account), canInvite: canInvite(call.env, account) };
+}
+
+async function sessionOf(call: Call): Promise<AccountRow | null> {
+  const token = bearerToken(call.request);
+  if (token === null) return null;
+  return sessionAccount(call.db, await sha256Hex(token), call.nowIso);
+}
+
+function signed(handler: SignedHandler): Handler {
+  return async (call, param) => {
+    const me = await sessionOf(call);
+    if (me === null) return failure(HTTP_UNAUTHORIZED, 'signed-out', call.cors);
+    return handler({ ...call, me }, param);
+  };
+}
+
+/** A free handle from a GitHub login: the login slugged, then `-2`, `-3`, ... when it is taken. */
+async function freeHandleFor(db: D1Database, login: string): Promise<string | null> {
+  const base = login.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, MAX_HANDLE_CHARS - 3);
+  const stem = base.length >= MIN_HANDLE_CHARS ? base : 'me';
+  for (let attempt = 1; attempt <= MAX_HANDLE_TRIES; attempt++) {
+    const candidate = attempt === 1 ? stem : `${stem}-${attempt}`;
+    if (isHandle(candidate) && (await accountByHandle(db, candidate)) === null) return candidate;
+  }
+  return null;
+}
+
+/** GitHub token in, letters session out. A new GitHub account is made for the owner, or anyone once invites are open. */
+async function handleGithubSession(call: Call): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_AUTH);
+  if (refusal !== null) return refusal;
+  const token = bearerToken(call.request);
+  if (token === null) return failure(HTTP_UNAUTHORIZED, 'bad-token', call.cors);
+  const user = await fetchUser(call.deps.fetchImpl, token);
+  if (user.kind === 'bad-token') return failure(HTTP_UNAUTHORIZED, 'bad-token', call.cors);
+  if (user.kind === 'error') return failure(502, 'github-error', call.cors);
+
+  let account = await accountByGithub(call.db, user.login);
+  if (account === null) {
+    const mayCreate =
+      user.login.toLowerCase() === call.env.OWNER_LOGIN?.toLowerCase() || call.env.LETTERS_OPEN_INVITES === 'true';
+    if (!mayCreate) return failure(HTTP_FORBIDDEN, 'no-account', call.cors);
+    const handle = await freeHandleFor(call.db, user.login);
+    if (handle === null) return failure(HTTP_CONFLICT, 'handle-taken', call.cors);
+    account = { id: crypto.randomUUID(), handle, display_name: user.login, github_login: user.login };
+    await insertAccountStatement(call.db, account, call.nowIso).run();
+  }
+  return json(await issueSession(call, account), call.cors);
+}
+
+async function handleMe(call: Signed): Promise<Response> {
+  const response: LettersMeResponse = { me: personOf(call.me), canInvite: canInvite(call.env, call.me) };
+  return json(response, call.cors);
+}
+
+async function handleSignOut(call: Signed): Promise<Response> {
+  const everywhere = new URL(call.request.url).searchParams.get('all') === '1';
+  if (everywhere) await deleteSessionsOf(call.db, call.me.id);
+  else await deleteSession(call.db, await sha256Hex(bearerToken(call.request) ?? ''));
+  return noContent(call.cors);
+}
+
+// ---- passkey sign-in ----
+
+async function newChallenge(call: Call, challenge: string, purpose: string, subject: string | null): Promise<string> {
+  await deleteExpiredChallenges(call.db, call.nowIso);
+  const id = randomHex(TOKEN_BYTES / 2);
+  await insertChallenge(call.db, {
+    id,
+    challenge,
+    purpose,
+    subject,
+    expires_at: isoAfter(call.nowIso, CHALLENGE_MINUTES * MS_PER_MINUTE),
+  });
+  return id;
+}
+
+async function handlePasskeyOptions(call: Call): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_AUTH);
+  if (refusal !== null) return refusal;
+  const ceremony = await call.deps.passkeys.authenticationOptions(relyingOf(call.request));
+  const challengeId = await newChallenge(call, ceremony.challenge, CHALLENGE_SIGN_IN, null);
+  const response: PasskeyOptionsResponse = { challengeId, options: ceremony.options };
+  return json(response, call.cors);
+}
+
+interface CeremonyAnswer {
+  readonly challengeId: string;
+  readonly response: Record<string, unknown>;
+}
+
+function parseCeremonyAnswer(body: unknown): CeremonyAnswer | null {
+  if (!isRecord(body)) return null;
+  const { challengeId, response } = body;
+  if (typeof challengeId !== 'string' || !isRecord(response)) return null;
+  return { challengeId, response };
+}
+
+async function handlePasskeyVerify(call: Call): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_AUTH);
+  if (refusal !== null) return refusal;
+  const answer = parseCeremonyAnswer(await parseJson(call.request));
+  if (answer === null) return failure(HTTP_BAD_REQUEST, 'invalid-request', call.cors);
+
+  const challenge = await takeChallenge(call.db, answer.challengeId, CHALLENGE_SIGN_IN, call.nowIso);
+  const credentialId = call.deps.passkeys.credentialIdOf(answer.response);
+  const passkey = credentialId === null ? null : await passkeyById(call.db, credentialId);
+  if (challenge === null || passkey === null) return failure(HTTP_UNAUTHORIZED, 'passkey-rejected', call.cors);
+
+  const verified = await call.deps.passkeys.verifyAuthentication(relyingOf(call.request), challenge.challenge, answer.response, {
+    credentialId: passkey.credential_id,
+    publicKey: passkey.public_key,
+    counter: passkey.counter,
+    transports: JSON.parse(passkey.transports) as string[],
+  });
+  const account = verified === null ? null : await accountById(call.db, passkey.account_id);
+  if (verified === null || account === null) return failure(HTTP_UNAUTHORIZED, 'passkey-rejected', call.cors);
+  await touchPasskey(call.db, passkey.credential_id, verified.newCounter, call.nowIso);
+  return json(await issueSession(call, account), call.cors);
+}
+
+// ---- invites ----
+
+interface InviteInput {
+  readonly kind: InviteKind;
+  readonly displayName: string;
+  readonly handle: string;
+}
+
+function parseInviteInput(body: unknown): InviteInput | null {
+  if (!isRecord(body)) return null;
+  const { kind, displayName, handle } = body;
+  if (typeof kind !== 'string' || !INVITE_KINDS.has(kind)) return null;
+  const name = typeof displayName === 'string' ? displayName.trim() : '';
+  const slug = typeof handle === 'string' ? handle.trim() : '';
+  if (kind === 'new-account' && (name === '' || name.length > MAX_NAME_CHARS || !isHandle(slug))) return null;
+  if (kind === 'add-device' && !isHandle(slug)) return null;
+  return { kind: kind as InviteKind, displayName: kind === 'new-account' ? name : '', handle: kind === 'correspond' ? '' : slug };
+}
+
+/** The account an add-device invite adds a passkey to: the caller's own, or anyone's when the caller is the owner. */
+async function deviceTarget(call: Signed, handle: string): Promise<AccountRow | null> {
+  if (handle === call.me.handle) return call.me;
+  if (!isOwner(call.env, call.me)) return null;
+  return accountByHandle(call.db, handle);
+}
+
+async function handleCreateInvite(call: Signed): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_WRITES);
+  if (refusal !== null) return refusal;
+  const input = parseInviteInput(await parseJson(call.request));
+  if (input === null) return failure(HTTP_BAD_REQUEST, 'invalid-invite', call.cors);
+
+  let target: AccountRow | null = null;
+  if (input.kind === 'add-device') {
+    target = await deviceTarget(call, input.handle);
+    if (target === null) return notFound(call.cors);
+  } else if (!canInvite(call.env, call.me)) {
+    return failure(HTTP_FORBIDDEN, 'invites-closed', call.cors);
+  }
+  if (input.kind === 'new-account' && (await accountByHandle(call.db, input.handle)) !== null) {
+    return failure(HTTP_CONFLICT, 'handle-taken', call.cors);
+  }
+
+  const token = randomHex(TOKEN_BYTES);
+  const expiresAt = isoAfter(call.nowIso, INVITE_DAYS * MS_PER_DAY);
+  const invite: InviteRow = {
+    token_hash: await sha256Hex(token),
+    kind: input.kind,
+    created_by: call.me.id,
+    display_name: input.displayName,
+    handle: input.handle,
+    target_account: target?.id ?? null,
+    expires_at: expiresAt,
+    used_at: null,
+  };
+  await insertInvite(call.db, invite, call.nowIso);
+  const response: InviteCreateResponse = { token, expiresAt };
+  return json(response, call.cors);
+}
+
+interface OpenedInvite {
+  readonly invite: InviteRow;
+  readonly from: AccountRow;
+}
+
+async function openedInvite(call: Call, token: string): Promise<OpenedInvite | null> {
+  if (!/^[0-9a-f]{64}$/.test(token)) return null;
+  const invite = await openInvite(call.db, await sha256Hex(token), call.nowIso);
+  const from = invite === null ? null : await accountById(call.db, invite.created_by);
+  return invite === null || from === null ? null : { invite, from };
+}
+
+async function handleInvitePreview(call: Call, token: string): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_AUTH);
+  if (refusal !== null) return refusal;
+  const opened = await openedInvite(call, token);
+  if (opened === null) return notFound(call.cors);
+  const { invite, from } = opened;
+  const response: InvitePreviewResponse = {
+    kind: invite.kind,
+    from: personOf(from),
+    displayName: invite.display_name,
+    handle: invite.handle,
+    expiresAt: invite.expires_at,
+  };
+  return json(response, call.cors);
+}
+
+/** The account a passkey invite registers for: a new one (not yet stored) or the add-device target. */
+async function inviteAccount(call: Call, invite: InviteRow): Promise<{ account: AccountRow; isNew: boolean } | null> {
+  if (invite.kind === 'add-device') {
+    const account = invite.target_account === null ? null : await accountById(call.db, invite.target_account);
+    return account === null ? null : { account, isNew: false };
+  }
+  if (invite.kind !== 'new-account') return null;
+  // The id is derived from the invite so the options and the redeem agree on it without storing a row.
+  const id = (await sha256Hex(`account:${invite.token_hash}`)).slice(0, 32);
+  return { account: { id, handle: invite.handle, display_name: invite.display_name, github_login: null }, isNew: true };
+}
+
+async function handleInviteRegisterOptions(call: Call, token: string): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_AUTH);
+  if (refusal !== null) return refusal;
+  const opened = await openedInvite(call, token);
+  const target = opened === null ? null : await inviteAccount(call, opened.invite);
+  if (opened === null || target === null) return notFound(call.cors);
+
+  const existing = target.isNew ? [] : (await passkeysOf(call.db, target.account.id)).map((row) => row.credential_id);
+  const ceremony = await call.deps.passkeys.registrationOptions(
+    relyingOf(call.request),
+    { id: target.account.id, name: target.account.handle, displayName: target.account.display_name },
+    existing,
+  );
+  const challengeId = await newChallenge(call, ceremony.challenge, CHALLENGE_INVITE, opened.invite.token_hash);
+  const response: PasskeyOptionsResponse = { challengeId, options: ceremony.options };
+  return json(response, call.cors);
+}
+
+/** A `correspond` invite: the signed-in redeemer and the inviter become a pair. */
+async function redeemCorrespond(call: Call, opened: OpenedInvite): Promise<Response> {
+  const me = await sessionOf(call);
+  if (me === null) return failure(HTTP_UNAUTHORIZED, 'signed-out', call.cors);
+  if (me.id === opened.from.id) return failure(HTTP_CONFLICT, 'own-invite', call.cors);
+  if (!(await claimInvite(call.db, opened.invite.token_hash, call.nowIso))) return notFound(call.cors);
+  await insertPairStatement(call.db, crypto.randomUUID(), me.id, opened.from.id, call.nowIso).run();
+  const response: InviteRedeemResponse = { session: null, with: personOf(opened.from) };
+  return json(response, call.cors);
+}
+
+async function redeemWithPasskey(call: Call, opened: OpenedInvite, answer: CeremonyAnswer): Promise<Response> {
+  const { invite, from } = opened;
+  const challenge = await takeChallenge(call.db, answer.challengeId, CHALLENGE_INVITE, call.nowIso);
+  const target = await inviteAccount(call, invite);
+  if (challenge === null || challenge.subject !== invite.token_hash || target === null) {
+    return failure(HTTP_UNAUTHORIZED, 'passkey-rejected', call.cors);
+  }
+  if (target.isNew && (await accountByHandle(call.db, target.account.handle)) !== null) {
+    return failure(HTTP_CONFLICT, 'handle-taken', call.cors);
+  }
+  const passkey = await call.deps.passkeys.verifyRegistration(relyingOf(call.request), challenge.challenge, answer.response);
+  if (passkey === null) return failure(HTTP_UNAUTHORIZED, 'passkey-rejected', call.cors);
+
+  if (!(await claimInvite(call.db, invite.token_hash, call.nowIso))) return notFound(call.cors);
+  const statements = [
+    ...(target.isNew ? [insertAccountStatement(call.db, target.account, call.nowIso)] : []),
+    insertPasskeyStatement(
+      call.db,
+      {
+        credential_id: passkey.credentialId,
+        account_id: target.account.id,
+        public_key: passkey.publicKey,
+        counter: passkey.counter,
+        transports: JSON.stringify(passkey.transports),
+      },
+      call.nowIso,
+    ),
+    ...(target.isNew ? [insertPairStatement(call.db, crypto.randomUUID(), target.account.id, from.id, call.nowIso)] : []),
+  ];
+  try {
+    await call.db.batch(statements);
+  } catch {
+    await releaseInvite(call.db, invite.token_hash);
+    return failure(HTTP_CONFLICT, 'redeem-failed', call.cors);
+  }
+  const response: InviteRedeemResponse = {
+    session: await issueSession(call, target.account),
+    with: target.isNew ? personOf(from) : null,
+  };
+  return json(response, call.cors);
+}
+
+async function handleInviteRedeem(call: Call, token: string): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_AUTH);
+  if (refusal !== null) return refusal;
+  const opened = await openedInvite(call, token);
+  if (opened === null) return notFound(call.cors);
+  if (opened.invite.kind === 'correspond') return redeemCorrespond(call, opened);
+  const answer = parseCeremonyAnswer(await parseJson(call.request));
+  if (answer === null) return failure(HTTP_BAD_REQUEST, 'invalid-request', call.cors);
+  return redeemWithPasskey(call, opened, answer);
+}
+
+// ---- correspondence ----
+
+async function handleCorrespondences(call: Signed): Promise<Response> {
+  const rows = await listCorrespondences(call.db, call.me.id);
+  const response: CorrespondencesResponse = {
+    correspondences: rows.map((row) => ({
+      with: { handle: row.other_handle, displayName: row.other_name },
+      lastSentAt: row.last_sent_at,
+      sentCount: row.sent_count,
+      unreadCount: row.unread_count,
+    })),
+  };
+  return json(response, call.cors);
+}
+
+async function toLetter(call: Signed, row: LetterRow, authors: ReadonlyMap<string, string>): Promise<Letter> {
+  const text = await openLetter(call.key, row.sealed);
+  return {
+    id: row.id,
+    number: row.number,
+    status: row.status,
+    author: authors.get(row.author_id) ?? '',
+    title: text.title,
+    body: text.body,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    sentAt: row.sent_at,
+    readAt: row.read_at,
+  };
+}
+
+async function authorsOf(call: Signed, row: LetterRow): Promise<Map<string, string>> {
+  const authors = new Map([[call.me.id, call.me.handle]]);
+  if (row.author_id !== call.me.id) {
+    const author = await accountById(call.db, row.author_id);
+    if (author !== null) authors.set(author.id, author.handle);
+  }
+  return authors;
+}
+
+async function handleThread(call: Signed, handle: string): Promise<Response> {
+  const pair = await pairWith(call.db, call.me.id, handle);
+  if (pair === null) return notFound(call.cors);
+  const authors = new Map([
+    [call.me.id, call.me.handle],
+    [pair.other_id, pair.other_handle],
+  ]);
+  const rows = await threadLetters(call.db, pair.id, call.me.id);
+  const response: ThreadResponse = {
+    with: { handle: pair.other_handle, displayName: pair.other_name },
+    me: personOf(call.me),
+    letters: await Promise.all(rows.map((row) => toLetter(call, row, authors))),
+  };
+  return json(response, call.cors);
+}
+
+function parseDraft(body: unknown): DraftInput | null {
+  if (!isRecord(body)) return null;
+  const { title, body: text } = body;
+  if (typeof title !== 'string' || title.length > MAX_TITLE_CHARS) return null;
+  if (typeof text !== 'string' || text.length > MAX_BODY_CHARS) return null;
+  return { title, body: text };
+}
+
+async function letterResponse(call: Signed, id: string): Promise<Response> {
+  const row = await visibleLetter(call.db, id, call.me.id);
+  if (row === null) return notFound(call.cors);
+  const response: LetterResponse = { letter: await toLetter(call, row, await authorsOf(call, row)) };
+  return json(response, call.cors);
+}
+
+async function handleCreateDraft(call: Signed, handle: string): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_WRITES);
+  if (refusal !== null) return refusal;
+  const pair = await pairWith(call.db, call.me.id, handle);
+  if (pair === null) return notFound(call.cors);
+  const draft = parseDraft(await parseJson(call.request));
+  if (draft === null) return failure(HTTP_BAD_REQUEST, 'invalid-letter', call.cors);
+  const id = crypto.randomUUID();
+  await insertDraft(call.db, id, pair.id, call.me.id, await sealLetter(call.key, draft), call.nowIso);
+  return letterResponse(call, id);
+}
+
+async function handleUpdateDraft(call: Signed, id: string): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_WRITES);
+  if (refusal !== null) return refusal;
+  const draft = parseDraft(await parseJson(call.request));
+  if (draft === null) return failure(HTTP_BAD_REQUEST, 'invalid-letter', call.cors);
+  const sealed = await sealLetter(call.key, draft);
+  if (!(await updateDraft(call.db, id, call.me.id, sealed, call.nowIso))) return notFound(call.cors);
+  return letterResponse(call, id);
+}
+
+async function handleDeleteDraft(call: Signed, id: string): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_WRITES);
+  if (refusal !== null) return refusal;
+  if (!(await deleteDraft(call.db, id, call.me.id))) return notFound(call.cors);
+  return noContent(call.cors);
+}
+
+/** Null when every cited quote is a passage of the letter it cites; else the 422 naming the first that is not. */
+async function quoteRefusal(call: Signed, draft: LetterRow, body: string): Promise<Response | null> {
+  const cited = await sentLettersNumbered(call.db, draft.correspondence_id, citedNumbers(body));
+  const sources = new Map<number, string>();
+  for (const row of cited) {
+    if (row.number !== null) sources.set(row.number, (await openLetter(call.key, row.sealed)).body);
+  }
+  for (const quote of quotesOf(body)) {
+    if (quote.source === null) continue;
+    const source = sources.get(quote.source);
+    if (source === undefined || !isPassageOf(quote.text, source)) {
+      return json({ error: 'bad-quote', number: quote.source }, call.cors, HTTP_UNPROCESSABLE);
+    }
+  }
+  return null;
+}
+
+async function handleSend(call: Signed, id: string): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_WRITES);
+  if (refusal !== null) return refusal;
+  const draft = await visibleLetter(call.db, id, call.me.id);
+  if (draft === null || draft.status !== 'draft' || draft.author_id !== call.me.id) return notFound(call.cors);
+  const text = await openLetter(call.key, draft.sealed);
+  if (text.body.trim() === '') return failure(HTTP_UNPROCESSABLE, 'empty-letter', call.cors);
+  const badQuote = await quoteRefusal(call, draft, text.body);
+  if (badQuote !== null) return badQuote;
+  if (!(await sendDraft(call.db, id, call.me.id, call.nowIso))) return notFound(call.cors);
+  scheduleBackup(call);
+  return letterResponse(call, id);
+}
+
+async function handleRead(call: Signed, id: string): Promise<Response> {
+  const row = await visibleLetter(call.db, id, call.me.id);
+  if (row === null) return notFound(call.cors);
+  await markRead(call.db, id, call.me.id, call.nowIso);
+  return noContent(call.cors);
+}
+
+// ---- routing ----
+
+interface Route {
+  readonly pattern: RegExp;
+  readonly methods: Partial<Record<string, Handler>>;
+}
+
+const ROUTES: readonly Route[] = [
+  { pattern: /^session\/github$/, methods: { POST: handleGithubSession } },
+  { pattern: /^session\/signout$/, methods: { POST: signed(handleSignOut) } },
+  { pattern: /^me$/, methods: { GET: signed(handleMe) } },
+  { pattern: /^passkey\/options$/, methods: { POST: handlePasskeyOptions } },
+  { pattern: /^passkey\/verify$/, methods: { POST: handlePasskeyVerify } },
+  { pattern: /^invites$/, methods: { POST: signed(handleCreateInvite) } },
+  { pattern: /^invite\/([^/]+)$/, methods: { GET: handleInvitePreview } },
+  { pattern: /^invite\/([^/]+)\/register-options$/, methods: { POST: handleInviteRegisterOptions } },
+  { pattern: /^invite\/([^/]+)\/redeem$/, methods: { POST: handleInviteRedeem } },
+  { pattern: /^correspondences$/, methods: { GET: signed(handleCorrespondences) } },
+  { pattern: /^with\/([^/]+)$/, methods: { GET: signed(handleThread) } },
+  { pattern: /^with\/([^/]+)\/drafts$/, methods: { POST: signed(handleCreateDraft) } },
+  { pattern: /^drafts\/([^/]+)$/, methods: { PUT: signed(handleUpdateDraft), DELETE: signed(handleDeleteDraft) } },
+  { pattern: /^drafts\/([^/]+)\/send$/, methods: { POST: signed(handleSend) } },
+  { pattern: /^letters\/([^/]+)\/read$/, methods: { POST: signed(handleRead) } },
+];
+
+function dispatch(call: Call, path: string): Promise<Response> | Response {
+  for (const route of ROUTES) {
+    const match = route.pattern.exec(path);
+    if (match === null) continue;
+    const handler = route.methods[call.request.method];
+    if (handler === undefined) return failure(HTTP_METHOD_NOT_ALLOWED, 'method-not-allowed', call.cors);
+    return handler(call, decodeURIComponent(match[1] ?? ''));
+  }
+  return notFound(call.cors);
+}
+
+export async function handle(request: Request, env: LettersEnv, deps: LettersDeps): Promise<Response> {
+  const cors = gateOrigin(request, env);
+  if (cors instanceof Response) return cors;
+  if (request.method === 'OPTIONS') return preflight(cors, CORS_METHODS);
+
+  const db = env.LETTERS;
+  const key = env.LETTERS_KEY;
+  if (db === undefined || !key) return failure(HTTP_UNAVAILABLE, 'not-configured', cors);
+
+  const now = deps.now ?? Date.now;
+  const full: Required<LettersDeps> = { ...deps, now, passkeys: deps.passkeys ?? webAuthnPasskeys };
+  const call: Call = { request, env, db, key, deps: full, cors, nowIso: new Date(now()).toISOString() };
+  const { pathname } = new URL(request.url);
+  return dispatch(call, pathname.slice(ROUTE_PREFIX.length));
+}

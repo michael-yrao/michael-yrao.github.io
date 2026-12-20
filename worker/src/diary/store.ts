@@ -25,10 +25,7 @@ export interface DiaryEnv extends PatternSenseEnv, BackupEnv {
   readonly OWNER_LOGIN?: string;
 }
 
-export interface BackupRecord {
-  hash: string;
-  at: string;
-}
+export type { BackupRecord } from '../crypto/snapshot';
 
 export interface KeyedValue<T> {
   readonly key: string;

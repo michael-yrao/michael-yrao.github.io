@@ -1,0 +1,462 @@
+import { describe, expect, it } from 'vitest';
+import { sha256Hex } from '../crypto/snapshot';
+import type {
+  CorrespondencesResponse,
+  InviteCreateResponse,
+  InvitePreviewResponse,
+  InviteRedeemResponse,
+  LetterResponse,
+  LettersSessionResponse,
+  PasskeyOptionsResponse,
+  ThreadResponse,
+} from './contract';
+import { handle, type LettersEnv } from './handler';
+import type { Passkeys } from './passkey';
+import { FakeD1 } from './testing/d1-fake';
+
+const ORIGIN = 'https://progressiveoverflow.com';
+const NOW = Date.UTC(2026, 11, 20, 12, 0, 0);
+const MS_PER_DAY = 86_400_000;
+const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(9)));
+const OWNER = 'michael-yrao';
+const SECRET_PHRASE = 'the-orchard-at-dusk';
+
+const ME = { id: 'acct-me', handle: 'michael', name: 'Michael', github: OWNER };
+const ALICE = { id: 'acct-alice', handle: 'alice', name: 'Alice', github: null };
+const BOB = { id: 'acct-bob', handle: 'bob', name: 'Bob', github: null };
+type Person = typeof ME | typeof ALICE;
+
+type LimiterMode = 'allow' | 'deny' | 'none';
+
+function limiter(mode: LimiterMode) {
+  return mode === 'none' ? undefined : { limit: async () => ({ success: mode === 'allow' }) };
+}
+
+/** Registration answers carry `ok`; sign-in answers carry `id` and `signature: 'good'`. */
+const fakePasskeys: Passkeys = {
+  async registrationOptions(relying, user) {
+    return { challenge: `reg-${user.id}`, options: { rp: relying.rpId, user: user.name } };
+  },
+  async verifyRegistration(_relying, challenge, response) {
+    const answer = response as { ok?: boolean; credentialId?: string; challenge?: string };
+    if (answer.ok !== true || answer.challenge !== challenge) return null;
+    return { credentialId: answer.credentialId ?? 'cred-new', publicKey: 'pk', counter: 0, transports: ['internal'] };
+  },
+  async authenticationOptions() {
+    return { challenge: 'auth-challenge', options: { challenge: 'auth-challenge' } };
+  },
+  credentialIdOf(response) {
+    const id = (response as { id?: unknown }).id;
+    return typeof id === 'string' ? id : null;
+  },
+  async verifyAuthentication(_relying, challenge, response, passkey) {
+    const answer = response as { signature?: string };
+    return answer.signature === 'good' && challenge === 'auth-challenge' ? { newCounter: passkey.counter + 1 } : null;
+  },
+};
+
+interface Setup {
+  readonly db: FakeD1;
+  readonly env: LettersEnv;
+  readonly waited: Promise<unknown>[];
+  call(method: string, path: string, options?: { as?: Person | string; body?: unknown; github?: string }): Promise<Response>;
+  at: number;
+}
+
+function setup(overrides: Partial<LettersEnv> & { auth?: LimiterMode; writes?: LimiterMode } = {}): Setup {
+  const db = new FakeD1();
+  const created = new Date(NOW - MS_PER_DAY).toISOString();
+  for (const person of [ME, ALICE, BOB]) {
+    db.sqlite
+      .prepare('INSERT INTO accounts (id, handle, display_name, github_login, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(person.id, person.handle, person.name, person.github, created);
+  }
+  // The only pair: me and Alice. Bob is a stranger to it.
+  db.sqlite
+    .prepare('INSERT INTO correspondences (id, account_a, account_b, created_at) VALUES (?, ?, ?, ?)')
+    .run('pair-me-alice', ALICE.id, ME.id, created);
+  const waited: Promise<unknown>[] = [];
+  const env: LettersEnv = {
+    GITHUB_CLIENT_ID: 'id',
+    GITHUB_CLIENT_SECRET: 'secret',
+    ALLOWED_ORIGINS: ORIGIN,
+    INTERVIEWS: {} as KVNamespace,
+    LETTERS: db.asD1(),
+    LETTERS_KEY: KEY,
+    OWNER_LOGIN: OWNER,
+    LETTERS_AUTH: limiter(overrides.auth ?? 'allow'),
+    LETTERS_WRITES: limiter(overrides.writes ?? 'allow'),
+    ...overrides,
+  };
+  const state: Setup = {
+    db,
+    env,
+    waited,
+    at: NOW,
+    async call(method, path, options = {}) {
+      const headers: Record<string, string> = { Origin: ORIGIN, 'cf-connecting-ip': '203.0.113.9' };
+      if (typeof options.as === 'string') headers['Authorization'] = `Bearer ${options.as}`;
+      else if (options.as !== undefined) headers['Authorization'] = `Bearer token-${options.as.handle}`;
+      if (options.github !== undefined) headers['Authorization'] = `Bearer ${options.github}`;
+      const request = new Request(`https://worker.example/letters/${path}`, {
+        method,
+        headers,
+        ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+      });
+      const githubLogin = options.github;
+      const fetchImpl = (async () =>
+        githubLogin === undefined
+          ? new Response('{}', { status: 401 })
+          : new Response(JSON.stringify({ login: githubLogin }), { status: 200 })) as typeof fetch;
+      return handle(request, env, {
+        fetchImpl,
+        ctx: { waitUntil: (promise: Promise<unknown>) => void waited.push(promise) },
+        now: () => state.at,
+        passkeys: fakePasskeys,
+      });
+    },
+  };
+  return state;
+}
+
+async function signIn(state: Setup, ...people: Person[]): Promise<void> {
+  for (const person of people) {
+    const hash = await sha256Hex(`token-${person.handle}`);
+    state.db.sqlite
+      .prepare('INSERT INTO sessions (token_hash, account_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
+      .run(hash, person.id, new Date(NOW).toISOString(), new Date(NOW + MS_PER_DAY).toISOString());
+  }
+}
+
+async function draft(state: Setup, as: Person, withHandle: string, body: string, title = ''): Promise<string> {
+  const response = await state.call('POST', `with/${withHandle}/drafts`, { as, body: { title, body } });
+  expect(response.status).toBe(200);
+  return ((await response.json()) as LetterResponse).letter.id;
+}
+
+async function send(state: Setup, as: Person, id: string): Promise<Response> {
+  return state.call('POST', `drafts/${id}/send`, { as });
+}
+
+async function thread(state: Setup, as: Person, withHandle: string): Promise<ThreadResponse> {
+  const response = await state.call('GET', `with/${withHandle}`, { as });
+  expect(response.status).toBe(200);
+  return (await response.json()) as ThreadResponse;
+}
+
+describe('letters: gate and configuration', () => {
+  it('refuses an origin that is not allow-listed', async () => {
+    const state = setup();
+    const response = await handle(
+      new Request('https://worker.example/letters/me', { headers: { Origin: 'https://evil.example' } }),
+      state.env,
+      { fetchImpl: fetch, ctx: { waitUntil: () => undefined } },
+    );
+    expect(response.status).toBe(403);
+  });
+
+  it('answers 503 when the database or the key is not bound', async () => {
+    expect((await setup({ LETTERS: undefined }).call('GET', 'me')).status).toBe(503);
+    expect((await setup({ LETTERS_KEY: '' }).call('GET', 'me')).status).toBe(503);
+  });
+
+  it('answers 401 without a session, and for an expired one', async () => {
+    const state = setup();
+    expect((await state.call('GET', 'me')).status).toBe(401);
+    await signIn(state, ALICE);
+    expect((await state.call('GET', 'me', { as: ALICE })).status).toBe(200);
+    state.at = NOW + 2 * MS_PER_DAY;
+    expect((await state.call('GET', 'me', { as: ALICE })).status).toBe(401);
+  });
+
+  it('fails closed with 503 when a rate limiter is missing, and 429 when it refuses', async () => {
+    expect((await setup({ auth: 'none' }).call('POST', 'passkey/options')).status).toBe(503);
+    expect((await setup({ auth: 'deny' }).call('POST', 'passkey/options')).status).toBe(429);
+    const state = setup({ writes: 'none' });
+    await signIn(state, ME);
+    expect((await state.call('POST', 'with/alice/drafts', { as: ME, body: { title: '', body: 'x' } })).status).toBe(503);
+  });
+});
+
+describe('letters: GitHub sessions', () => {
+  it('signs the owner in to their existing account', async () => {
+    const state = setup();
+    const response = await state.call('POST', 'session/github', { github: OWNER });
+    const body = (await response.json()) as LettersSessionResponse;
+    expect(body.me).toEqual({ handle: 'michael', displayName: 'Michael' });
+    expect(body.canInvite).toBe(true);
+    expect((await state.call('GET', 'me', { as: body.token })).status).toBe(200);
+    // Only the token's hash is stored.
+    expect(state.db.rowsOf('sessions').some((row) => row['token_hash'] === body.token)).toBe(false);
+  });
+
+  it('refuses a GitHub user with no account while invites are closed, and makes one once they are open', async () => {
+    expect((await setup().call('POST', 'session/github', { github: 'stranger' })).status).toBe(403);
+    const state = setup({ LETTERS_OPEN_INVITES: 'true' });
+    const body = (await (await state.call('POST', 'session/github', { github: 'Stranger' })).json()) as LettersSessionResponse;
+    expect(body.me.handle).toBe('stranger');
+    expect(body.canInvite).toBe(true);
+  });
+
+  it('gives a new GitHub account a free handle when its login is taken', async () => {
+    const state = setup({ LETTERS_OPEN_INVITES: 'true' });
+    const body = (await (await state.call('POST', 'session/github', { github: 'alice' })).json()) as LettersSessionResponse;
+    expect(body.me.handle).toBe('alice-2');
+  });
+
+  it('signs out one session, or every session', async () => {
+    const state = setup();
+    const first = (await (await state.call('POST', 'session/github', { github: OWNER })).json()) as LettersSessionResponse;
+    const second = (await (await state.call('POST', 'session/github', { github: OWNER })).json()) as LettersSessionResponse;
+    await state.call('POST', 'session/signout', { as: first.token });
+    expect((await state.call('GET', 'me', { as: first.token })).status).toBe(401);
+    expect((await state.call('GET', 'me', { as: second.token })).status).toBe(200);
+    const third = (await (await state.call('POST', 'session/github', { github: OWNER })).json()) as LettersSessionResponse;
+    await state.call('POST', 'session/signout?all=1', { as: third.token });
+    expect((await state.call('GET', 'me', { as: second.token })).status).toBe(401);
+  });
+});
+
+describe('letters: privacy between pairs', () => {
+  it('shows a stranger 404 on every route of a pair they are not in', async () => {
+    const state = setup();
+    await signIn(state, ME, BOB);
+    const id = await draft(state, ME, 'alice', 'Dear Alice.');
+    await send(state, ME, id);
+    expect((await state.call('GET', 'with/alice', { as: BOB })).status).toBe(404);
+    expect((await state.call('GET', 'with/michael', { as: BOB })).status).toBe(404);
+    expect((await state.call('POST', 'with/alice/drafts', { as: BOB, body: { title: '', body: 'x' } })).status).toBe(404);
+    expect((await state.call('POST', `letters/${id}/read`, { as: BOB })).status).toBe(404);
+    expect((await state.call('PUT', `drafts/${id}`, { as: BOB, body: { title: '', body: 'x' } })).status).toBe(404);
+    expect((await state.call('POST', `drafts/${id}/send`, { as: BOB })).status).toBe(404);
+  });
+
+  it('keeps a draft visible to its author only', async () => {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    const id = await draft(state, ME, 'alice', 'Not yet.');
+    expect((await thread(state, ME, 'alice')).letters.map((letter) => letter.id)).toEqual([id]);
+    expect((await thread(state, ALICE, 'michael')).letters).toEqual([]);
+    expect((await state.call('PUT', `drafts/${id}`, { as: ALICE, body: { title: '', body: 'x' } })).status).toBe(404);
+    expect((await state.call('DELETE', `drafts/${id}`, { as: ALICE })).status).toBe(404);
+  });
+
+  it('stores no plaintext title or body in D1', async () => {
+    const state = setup();
+    await signIn(state, ME);
+    await draft(state, ME, 'alice', `Body ${SECRET_PHRASE}`, `Title ${SECRET_PHRASE}`);
+    const stored = JSON.stringify(state.db.rowsOf('letters'));
+    expect(stored).not.toContain(SECRET_PHRASE);
+    expect((await thread(state, ME, 'alice')).letters[0]?.body).toBe(`Body ${SECRET_PHRASE}`);
+  });
+});
+
+describe('letters: drafts and sending', () => {
+  it('edits and deletes a draft, then refuses to edit a sent letter', async () => {
+    const state = setup();
+    await signIn(state, ME);
+    const id = await draft(state, ME, 'alice', 'First try.');
+    const edited = await state.call('PUT', `drafts/${id}`, { as: ME, body: { title: 'Hello', body: 'Second try.' } });
+    expect(((await edited.json()) as LetterResponse).letter).toMatchObject({ title: 'Hello', body: 'Second try.', status: 'draft' });
+    expect((await send(state, ME, id)).status).toBe(200);
+    expect((await state.call('PUT', `drafts/${id}`, { as: ME, body: { title: '', body: 'Changed.' } })).status).toBe(404);
+    expect((await state.call('DELETE', `drafts/${id}`, { as: ME })).status).toBe(404);
+    const other = await draft(state, ME, 'alice', 'Throwaway.');
+    expect((await state.call('DELETE', `drafts/${other}`, { as: ME })).status).toBe(204);
+  });
+
+  it('numbers letters in sending order across both people, and refuses an empty letter', async () => {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    const mine = await draft(state, ME, 'alice', 'One.');
+    const theirs = await draft(state, ALICE, 'michael', 'Two.');
+    const empty = await draft(state, ME, 'alice', '   ');
+    expect((await send(state, ALICE, theirs)).status).toBe(200);
+    const sent = (await (await send(state, ME, mine)).json()) as LetterResponse;
+    expect(sent.letter).toMatchObject({ number: 2, status: 'sent', author: 'michael' });
+    expect((await send(state, ME, empty)).status).toBe(422);
+    const seen = (await thread(state, ALICE, 'michael')).letters;
+    expect(seen.map((letter) => [letter.number, letter.author])).toEqual([
+      [1, 'alice'],
+      [2, 'michael'],
+    ]);
+    expect(state.waited.length).toBe(2);
+  });
+
+  it('never gives two letters sent at once the same number', async () => {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    const one = await draft(state, ME, 'alice', 'A.');
+    const two = await draft(state, ALICE, 'michael', 'B.');
+    await Promise.all([send(state, ME, one), send(state, ALICE, two)]);
+    const numbers = (await thread(state, ME, 'alice')).letters.map((letter) => letter.number).sort();
+    expect(numbers).toEqual([1, 2]);
+  });
+
+  it('marks a letter read for its recipient only, and counts unread letters', async () => {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    const id = await draft(state, ME, 'alice', 'Read me.');
+    await send(state, ME, id);
+    const list = async (as: Person) =>
+      ((await (await state.call('GET', 'correspondences', { as })).json()) as CorrespondencesResponse).correspondences;
+    expect((await list(ALICE))[0]).toMatchObject({ with: { handle: 'michael' }, unreadCount: 1, sentCount: 1 });
+    expect((await list(ME))[0]).toMatchObject({ with: { handle: 'alice' }, unreadCount: 0 });
+    await state.call('POST', `letters/${id}/read`, { as: ME });
+    expect((await list(ALICE))[0]?.unreadCount).toBe(1);
+    await state.call('POST', `letters/${id}/read`, { as: ALICE });
+    expect((await list(ALICE))[0]?.unreadCount).toBe(0);
+  });
+});
+
+describe('letters: quotes', () => {
+  async function withFirstLetter(): Promise<Setup> {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    const id = await draft(state, ALICE, 'michael', 'The pears came early this year.\n\nWe ate them **all** by Sunday.');
+    await send(state, ALICE, id);
+    return state;
+  }
+
+  it('accepts a quote that is a real passage of the cited letter, emphasis and line breaks aside', async () => {
+    const state = await withFirstLetter();
+    const id = await draft(state, ME, 'alice', '> [1] We ate them all\n> by Sunday.\n\nOf course you did.');
+    expect((await send(state, ME, id)).status).toBe(200);
+  });
+
+  it('refuses an altered quote, a quote of a letter that does not exist, and a quote of a draft', async () => {
+    const state = await withFirstLetter();
+    for (const body of ['> [1] The plums came early.', '> [7] The pears came early', '> [2] Drafted words']) {
+      if (body.startsWith('> [2]')) await draft(state, ALICE, 'michael', 'Drafted words here.');
+      const id = await draft(state, ME, 'alice', body);
+      const response = await send(state, ME, id);
+      expect(response.status).toBe(422);
+      expect(await response.json()).toMatchObject({ error: 'bad-quote' });
+    }
+  });
+
+  it("refuses a quote of another pair's letter with the same number", async () => {
+    const state = setup();
+    await signIn(state, ME, BOB);
+    state.db.sqlite
+      .prepare('INSERT INTO correspondences (id, account_a, account_b, created_at) VALUES (?, ?, ?, ?)')
+      .run('pair-me-bob', BOB.id, ME.id, new Date(NOW).toISOString());
+    const bobs = await draft(state, BOB, 'michael', 'Only Bob wrote this.');
+    await send(state, BOB, bobs);
+    const id = await draft(state, ME, 'alice', '> [1] Only Bob wrote this.');
+    expect((await send(state, ME, id)).status).toBe(422);
+  });
+
+  it('lets a quote with no citation through unchecked', async () => {
+    const state = await withFirstLetter();
+    const id = await draft(state, ME, 'alice', '> Some poem nobody here wrote.\n\nThought of you.');
+    expect((await send(state, ME, id)).status).toBe(200);
+  });
+});
+
+describe('letters: invites and passkeys', () => {
+  async function createInvite(state: Setup, as: Person, body: unknown): Promise<Response> {
+    return state.call('POST', 'invites', { as, body });
+  }
+
+  async function inviteToken(state: Setup, as: Person, body: unknown): Promise<string> {
+    const response = await createInvite(state, as, body);
+    expect(response.status).toBe(200);
+    return ((await response.json()) as InviteCreateResponse).token;
+  }
+
+  async function register(state: Setup, token: string, credentialId: string): Promise<Response> {
+    const optionsResponse = await state.call('POST', `invite/${token}/register-options`);
+    if (optionsResponse.status !== 200) return optionsResponse;
+    const options = (await optionsResponse.json()) as PasskeyOptionsResponse;
+    // The fake answers with whatever challenge the Worker stored for this ceremony.
+    const stored = state.db.rowsOf('challenges').find((row) => row['id'] === options.challengeId);
+    return state.call('POST', `invite/${token}/redeem`, {
+      body: { challengeId: options.challengeId, response: { ok: true, credentialId, challenge: stored?.['challenge'] } },
+    });
+  }
+
+  it('lets the owner invite a new person, who registers a passkey and lands in a pair with the owner', async () => {
+    const state = setup();
+    await signIn(state, ME);
+    const token = await inviteToken(state, ME, { kind: 'new-account', displayName: 'Carol', handle: 'carol' });
+    expect(state.db.rowsOf('invites').some((row) => row['token_hash'] === token)).toBe(false);
+
+    const preview = (await (await state.call('GET', `invite/${token}`)).json()) as InvitePreviewResponse;
+    expect(preview).toMatchObject({ kind: 'new-account', from: { handle: 'michael' }, handle: 'carol' });
+
+    const redeemed = (await (await register(state, token, 'cred-carol')).json()) as InviteRedeemResponse;
+    expect(redeemed.with).toEqual({ handle: 'michael', displayName: 'Michael' });
+    const session = redeemed.session as LettersSessionResponse;
+    expect(session.me).toEqual({ handle: 'carol', displayName: 'Carol' });
+    expect(session.canInvite).toBe(false);
+    const list = (await (await state.call('GET', 'correspondences', { as: session.token })).json()) as CorrespondencesResponse;
+    expect(list.correspondences.map((entry) => entry.with.handle)).toEqual(['michael']);
+
+    // Single use.
+    expect((await state.call('GET', `invite/${token}`)).status).toBe(404);
+    expect((await register(state, token, 'cred-again')).status).toBe(404);
+  });
+
+  it('refuses invites from a non-owner while invites are closed, and a taken handle', async () => {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    expect((await createInvite(state, ALICE, { kind: 'new-account', displayName: 'Dan', handle: 'dan' })).status).toBe(403);
+    expect((await createInvite(state, ME, { kind: 'new-account', displayName: 'Bob 2', handle: 'bob' })).status).toBe(409);
+    expect((await createInvite(state, ME, { kind: 'new-account', displayName: 'X', handle: 'invite' })).status).toBe(400);
+    const open = setup({ LETTERS_OPEN_INVITES: 'true' });
+    await signIn(open, ALICE);
+    expect((await createInvite(open, ALICE, { kind: 'new-account', displayName: 'Dan', handle: 'dan' })).status).toBe(200);
+  });
+
+  it('expires an invite after a week', async () => {
+    const state = setup();
+    await signIn(state, ME);
+    const token = await inviteToken(state, ME, { kind: 'new-account', displayName: 'Carol', handle: 'carol' });
+    state.at = NOW + 8 * MS_PER_DAY;
+    expect((await state.call('GET', `invite/${token}`)).status).toBe(404);
+  });
+
+  it('pairs a signed-in account through a correspond invite', async () => {
+    const state = setup();
+    await signIn(state, ME, BOB);
+    const token = await inviteToken(state, ME, { kind: 'correspond' });
+    expect((await state.call('POST', `invite/${token}/redeem`)).status).toBe(401);
+    expect((await state.call('POST', `invite/${token}/redeem`, { as: ME })).status).toBe(409);
+    const redeemed = (await (await state.call('POST', `invite/${token}/redeem`, { as: BOB })).json()) as InviteRedeemResponse;
+    expect(redeemed).toEqual({ session: null, with: { handle: 'michael', displayName: 'Michael' } });
+    expect((await state.call('GET', 'with/michael', { as: BOB })).status).toBe(200);
+  });
+
+  it('adds a device to your own account, but not to someone else unless you are the owner', async () => {
+    const state = setup();
+    await signIn(state, ME, ALICE);
+    expect((await createInvite(state, ALICE, { kind: 'add-device', handle: 'bob' })).status).toBe(404);
+    const own = await inviteToken(state, ALICE, { kind: 'add-device', handle: 'alice' });
+    const redeemed = (await (await register(state, own, 'cred-alice-laptop')).json()) as InviteRedeemResponse;
+    expect(redeemed.with).toBeNull();
+    expect(redeemed.session?.me.handle).toBe('alice');
+    expect(await inviteToken(state, ME, { kind: 'add-device', handle: 'bob' })).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('signs in with a registered passkey, once per challenge', async () => {
+    const state = setup();
+    await signIn(state, ME);
+    const token = await inviteToken(state, ME, { kind: 'add-device', handle: 'alice' });
+    await register(state, token, 'cred-alice');
+
+    const options = (await (await state.call('POST', 'passkey/options')).json()) as PasskeyOptionsResponse;
+    const answer = { challengeId: options.challengeId, response: { id: 'cred-alice', signature: 'good' } };
+    const signedIn = (await (await state.call('POST', 'passkey/verify', { body: answer })).json()) as LettersSessionResponse;
+    expect(signedIn.me.handle).toBe('alice');
+    expect((await state.call('POST', 'passkey/verify', { body: answer })).status).toBe(401);
+    expect(state.db.rowsOf('passkeys').find((row) => row['credential_id'] === 'cred-alice')?.['counter']).toBe(1);
+
+    const again = (await (await state.call('POST', 'passkey/options')).json()) as PasskeyOptionsResponse;
+    const forged = { challengeId: again.challengeId, response: { id: 'cred-alice', signature: 'forged' } };
+    expect((await state.call('POST', 'passkey/verify', { body: forged })).status).toBe(401);
+    const unknown = (await (await state.call('POST', 'passkey/options')).json()) as PasskeyOptionsResponse;
+    const stranger = { challengeId: unknown.challengeId, response: { id: 'cred-nobody', signature: 'good' } };
+    expect((await state.call('POST', 'passkey/verify', { body: stranger })).status).toBe(401);
+  });
+});

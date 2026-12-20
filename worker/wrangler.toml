@@ -20,6 +20,10 @@ TEMPLATE_REPO = "cse-coach"
 OWNER_LOGIN = "michael-yrao"
 # The private repo that holds the encrypted diary backup.
 DIARY_BACKUP_REPO = "michael-yrao/diary-backup"
+# Letters (src/letters/): the private repo that holds the encrypted letters backup, and whether any
+# account may send invites ("true") or only OWNER_LOGIN's ("false"). See worker/README.md "Letters".
+LETTERS_BACKUP_REPO = "michael-yrao/letters-backup"
+LETTERS_OPEN_INVITES = "false"
 
 # The id comes from `npx wrangler kv namespace create INTERVIEWS`.
 [[kv_namespaces]]
@@ -67,6 +71,28 @@ namespace_id = "1006"
   [ratelimits.simple]
   limit = 10
   period = 60
+
+[[ratelimits]]
+name = "LETTERS_AUTH"
+namespace_id = "1007"
+  [ratelimits.simple]
+  limit = 10
+  period = 60
+
+[[ratelimits]]
+name = "LETTERS_WRITES"
+namespace_id = "1008"
+  [ratelimits.simple]
+  limit = 30
+  period = 60
+
+# The letters database. The id comes from `npx wrangler d1 create po-letters`; the schema from
+# `npx wrangler d1 migrations apply LETTERS --remote` (worker.yml runs it before each deploy).
+[[d1_databases]]
+binding = "LETTERS"
+database_name = "po-letters"
+database_id = "REPLACE-WITH-po-letters-ID"
+migrations_dir = "migrations"
 
 # The nightly diary backup, a safety net for failed write-time backups and edits made in KV.
 [triggers]

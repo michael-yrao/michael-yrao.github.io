@@ -16,6 +16,7 @@ on:
       - 'src/app/core/models/events.model.ts'
       - 'src/app/core/models/coach.model.ts'
       - 'src/app/features/interview/directory/directory-contract.ts'
+      - 'src/app/features/letters/letters-contract.ts'
       - 'scripts/check-contract-mirror.mjs'
   pull_request:
     paths:
@@ -24,6 +25,7 @@ on:
       - 'src/app/core/models/events.model.ts'
       - 'src/app/core/models/coach.model.ts'
       - 'src/app/features/interview/directory/directory-contract.ts'
+      - 'src/app/features/letters/letters-contract.ts'
       - 'scripts/check-contract-mirror.mjs'
   workflow_dispatch:
 
@@ -75,6 +77,17 @@ jobs:
           ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then echo "configured=true" >> "$GITHUB_OUTPUT"; else echo "configured=false" >> "$GITHUB_OUTPUT"; echo "::notice::Cloudflare secrets not set — typecheck/tests ran, deploy skipped (see worker/README.md)"; fi
+
+      # The letters schema, before either deploy (base or coach) can serve code that expects it.
+      # Both configs bind the same database, so this one step covers the coach job too.
+      - name: Apply D1 migrations
+        if: github.event_name != 'pull_request' && steps.secrets.outputs.configured == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          command: d1 migrations apply LETTERS --remote
 
       # With COACH_ENABLED set, the coach job below deploys the coach config instead; a base deploy
       # would drop the CoachContainer class (see worker/README.md).

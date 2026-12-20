@@ -1,4 +1,4 @@
-import { runScheduledBackup } from './diary/backup';
+import { runNightlyBackups } from './scheduled';
 import { buildFetch, type Env } from './worker';
 
 // The default deploy: no coach runtime. This entry must never import coach/container.ts, directly or
@@ -6,5 +6,5 @@ import { buildFetch, type Env } from './worker';
 export default {
   fetch: buildFetch(null),
   scheduled: (_controller: ScheduledController, env: Env, ctx: ExecutionContext) =>
-    runScheduledBackup(env, ctx),
+    runNightlyBackups(env, ctx),
 };

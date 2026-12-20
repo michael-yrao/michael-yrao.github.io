@@ -26,6 +26,7 @@ import {
   type OnboardEnv,
 } from './onboard/handler';
 import { handle as handleDiary, ROUTE_PREFIX as DIARY_PREFIX } from './diary/handler';
+import { handle as handleLetters, ROUTE_PREFIX as LETTERS_PREFIX, type LettersEnv } from './letters/handler';
 
 // How long a built feed is served from the in-memory memo before the next request rebuilds it.
 const MEMO_TTL_MS = 5 * 60 * 1000;
@@ -92,7 +93,7 @@ export interface RateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
-export interface Env extends OnboardEnv {
+export interface Env extends OnboardEnv, LettersEnv {
   INTERVIEWS: KVNamespace;
   INTERVIEW_READS?: RateLimiter;
   INTERVIEW_WRITES?: RateLimiter;
@@ -160,6 +161,9 @@ export function buildFetch<E extends Env = Env>(coachWiringFor: CoachWiringFacto
     }
     if (pathname.startsWith(DIARY_PREFIX)) {
       return handleDiary(request, env, (input, init) => fetch(input, init), ctx);
+    }
+    if (pathname.startsWith(LETTERS_PREFIX)) {
+      return handleLetters(request, env, { fetchImpl: (input, init) => fetch(input, init), ctx });
     }
     if (pathname.startsWith(ONBOARD_PREFIX)) {
       return handleOnboard(request, env, (input, init) => fetch(input, init));
