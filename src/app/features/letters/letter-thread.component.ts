@@ -11,6 +11,7 @@ import {
   inject,
   signal,
   untracked,
+  viewChild,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -106,6 +107,12 @@ function prefersStillness(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+/** Opens a dialog as a modal (focus held inside, Escape closes it); where that isn't supported, just opens it. */
+function openModal(dialog: HTMLDialogElement): void {
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
+}
+
 /** The composer's working copy; `id` is null until the draft is first kept. */
 interface Composer { id: string | null; title: string; body: string }
 
@@ -153,6 +160,7 @@ export class LetterThreadComponent implements OnInit {
   /** The question the composer is asking before an action that can't be undone. */
   readonly confirming = signal<'seal' | 'tear' | null>(null);
   readonly isSealing = signal(false);
+  private readonly sealDialog = viewChild<ElementRef<HTMLDialogElement>>('sealDialog');
   private readonly isSaving = signal(false);
   private readonly isDirty = signal(false);
   private readonly keptAt = signal<Date | null>(null);
@@ -233,6 +241,14 @@ export class LetterThreadComponent implements OnInit {
         const letter = this.open();
         if (id !== null && letter !== null) void this.markRead(letter);
       });
+    });
+    // The seal question is a modal dialog: it opens over the page while `confirming` is 'seal'.
+    effect(() => {
+      const dialog = this.sealDialog()?.nativeElement;
+      const isAsking = this.confirming() === 'seal';
+      if (dialog === undefined) return;
+      if (isAsking && !dialog.open) openModal(dialog);
+      if (!isAsking && dialog.open) dialog.close();
     });
     this.destroyRef.onDestroy(() => this.cancelAutosave());
   }
@@ -363,6 +379,12 @@ export class LetterThreadComponent implements OnInit {
     this.confirming.set('seal');
   }
 
+  /** Escape or a closed dialog means "keep writing": the question goes away, nothing is sent. */
+  onSealClosed(): void {
+    if (this.confirming() === 'seal') this.confirming.set(null);
+    if (!this.isBusy()) this.error.set('');
+  }
+
   /** Why this draft can't be sealed yet, in words (its body, then any name); null when it can. */
   private sealRefusal(draft: Composer): string | null {
     if (draft.body.trim() === '') return MESSAGE_EMPTY;
@@ -392,6 +414,8 @@ export class LetterThreadComponent implements OnInit {
         this.error.set(await sendFailure(response));
         return;
       }
+      // The question is answered: close it so the sheet can be seen folding and sealing.
+      this.confirming.set(null);
       const sent = ((await response.json()) as LetterResponse).letter;
       if (!prefersStillness()) {
         // The sheet folds up to its top edge, where the seal is pressed: bring that edge into view.

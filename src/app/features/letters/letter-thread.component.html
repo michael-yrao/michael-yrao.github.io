@@ -170,38 +170,11 @@
           <p class="sheet__signature sheet__signature--mine">{{ t.me.displayName }}</p>
 
           <p class="writing__status" aria-live="polite">{{ status() }}</p>
-          @if (error() !== '') {
+          @if (error() !== '' && confirming() !== 'seal') {
             <p class="error writing__error" role="alert">{{ error() }}</p>
           }
 
           @switch (confirming()) {
-            @case ('seal') {
-              <div class="confirm" role="group" aria-label="Seal and send">
-                <p>Once sealed, a letter can't be changed. That's what keeps every quote of it true.</p>
-                <p>
-                  @if (draft.title.trim() === '') {
-                    Without a name it will be known by its date, <span class="confirm__name-shown">{{ datedNameNow() }}</span>.
-                  } @else {
-                    It will be known as <span class="confirm__name-shown">{{ draft.title.trim() }}</span>.
-                  }
-                </p>
-                <label class="confirm__name">
-                  <span>Name it, if you like</span>
-                  <input
-                    class="writing__title"
-                    type="text"
-                    maxlength="120"
-                    [placeholder]="datedNameNow()"
-                    [value]="draft.title"
-                    (input)="onType('title', $any($event.target).value)"
-                  />
-                </label>
-                <div class="confirm__actions">
-                  <button class="wax" type="button" [disabled]="isBusy()" (click)="send()">Seal it and send</button>
-                  <button class="aside" type="button" (click)="confirming.set(null)">Not yet</button>
-                </div>
-              </div>
-            }
             @case ('tear') {
               <div class="confirm" role="group" aria-label="Tear up">
                 <p>Tear it up? It can't be put back together.</p>
@@ -241,6 +214,38 @@
             </dl>
           }
         </form>
+
+        <!-- The seal question: asked only once the writer presses Seal & send, over the page, not on it. -->
+        <dialog #sealDialog class="seal-dialog" aria-labelledby="seal-title" (close)="onSealClosed()">
+          @if (confirming() === 'seal') {
+            <form class="seal-dialog__form" (submit)="$event.preventDefault(); send()">
+              <h2 id="seal-title" class="seal-dialog__title">Seal and send to {{ t.with.displayName }}?</h2>
+              <p class="seal-dialog__note">A sealed letter can't be changed.</p>
+              <label class="seal-dialog__name">
+                <span>Name (optional)</span>
+                <input
+                  class="writing__title"
+                  type="text"
+                  maxlength="120"
+                  aria-describedby="seal-known"
+                  [placeholder]="datedNameNow()"
+                  [value]="draft.title"
+                  (input)="onType('title', $any($event.target).value)"
+                />
+              </label>
+              <p id="seal-known" class="seal-dialog__note">
+                It will be known as <span class="seal-dialog__known">{{ draft.title.trim() || datedNameNow() }}</span>.
+              </p>
+              @if (error() !== '') {
+                <p class="error writing__error" role="alert">{{ error() }}</p>
+              }
+              <div class="confirm__actions">
+                <button class="wax" type="submit" [disabled]="isBusy()">Seal and send</button>
+                <button class="aside" type="button" (click)="confirming.set(null)">Keep writing</button>
+              </div>
+            </form>
+          }
+        </dialog>
       }
     </div>
   }

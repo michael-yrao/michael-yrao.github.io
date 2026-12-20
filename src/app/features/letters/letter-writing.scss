@@ -83,26 +83,8 @@
     margin: 0;
     font-style: italic;
   }
-
-  p + p {
-    margin-top: 0.6rem;
-  }
 }
 
-.confirm__name-shown {
-  font-style: normal;
-  white-space: nowrap;
-}
-
-.confirm__name {
-  display: block;
-  margin-top: 0.9rem;
-
-  span {
-    color: var(--ink-muted);
-    font-size: 0.92rem;
-  }
-}
 
 .writing__key-toggle {
   margin-top: 1.5rem;
@@ -177,5 +159,52 @@
   from {
     opacity: 0;
     transform: scale(1.8) rotate(-20deg);
+  }
+}
+
+// ---- the seal question, over the page ----
+
+.seal-dialog {
+  box-sizing: border-box;
+  width: min(28rem, calc(100vw - 2rem));
+  padding: 1.75rem 2rem 1.5rem;
+  background: var(--paper);
+  border: 0;
+  border-radius: 3px;
+  box-shadow: 0 24px 60px rgb(40 28 12 / 35%);
+  color: var(--ink-me);
+  font-family: var(--serif);
+
+  &::backdrop {
+    background: rgb(40 28 12 / 35%);
+    backdrop-filter: blur(2px);
+  }
+
+  &__title {
+    margin: 0;
+    font-size: 1.3rem;
+    font-weight: 500;
+  }
+
+  &__note {
+    margin: 0.4rem 0 0;
+    color: var(--ink-muted);
+    font-style: italic;
+  }
+
+  &__name {
+    display: block;
+    margin-top: 1.1rem;
+
+    span {
+      color: var(--ink-muted);
+      font-size: 0.92rem;
+    }
+  }
+
+  &__known {
+    color: var(--ink-me);
+    font-style: normal;
+    white-space: nowrap;
   }
 }

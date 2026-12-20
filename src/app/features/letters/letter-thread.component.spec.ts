@@ -187,8 +187,11 @@ describe('LetterThreadComponent', () => {
     // No name is asked for: the question says the dated name it will get, and offers a name instead.
     expect(component.confirming()).toBe('seal');
     page.harness.detectChanges();
-    expect(page.element.querySelector('.confirm')?.textContent?.replace(/\s+/g, ' ')).toContain(`Without a name it will be known by its date, ${dated}.`);
-    expect(page.element.querySelector<HTMLInputElement>('.confirm input')?.placeholder).toBe(dated);
+    // The question opens over the page, not on it.
+    const dialog = page.element.querySelector<HTMLDialogElement>('dialog.seal-dialog');
+    expect(dialog?.open).toBe(true);
+    expect(dialog?.textContent?.replace(/\s+/g, ' ')).toContain(`It will be known as ${dated}.`);
+    expect(dialog?.querySelector<HTMLInputElement>('input')?.placeholder).toBe(dated);
 
     // A name the pair has used is refused, and the question stays open to change it.
     component.onType('title', 'pears!');
@@ -196,10 +199,12 @@ describe('LetterThreadComponent', () => {
     expect(component.error()).toBe(NAME_TAKEN);
     expect(component.confirming()).toBe('seal');
     page.harness.detectChanges();
-    expect(page.element.querySelector('.sheet--writing .writing__error')?.textContent).toContain(NAME_TAKEN);
+    expect(page.element.querySelector('dialog.seal-dialog .writing__error')?.textContent).toContain(NAME_TAKEN);
     expect(page.element.querySelectorAll('[role="alert"]')).toHaveLength(1);
     component.onType('title', '');
     await component.send();
+    page.harness.detectChanges();
+    expect(page.element.querySelector('dialog.seal-dialog')).toBeNull();
     const sealed = fetchMock.mock.calls.find(([url]) => String(url).endsWith('drafts/n1/send'));
     expect(JSON.parse(String(sealed?.[1]?.body))).toEqual({ writtenOn: today });
     expect(navigate).toHaveBeenCalledWith(['/letter', 'alice', dated.replace(/\./g, '-')], { replaceUrl: false });
