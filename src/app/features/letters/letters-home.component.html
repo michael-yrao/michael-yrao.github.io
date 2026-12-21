@@ -11,7 +11,9 @@
         </p>
         <div class="welcome__actions">
           <button class="wax" type="button" [disabled]="isBusy()" (click)="passkeySignIn()">Open with your passkey</button>
-          <button class="aside" type="button" (click)="githubSignIn()">or sign in with GitHub</button>
+          @if (googleOn) {
+            <app-google-button text="signin_with" (credential)="googleSignIn($event)" />
+          }
         </div>
         <p class="welcome__note">New here? Open the invite link you were sent.</p>
       </section>
@@ -131,6 +133,30 @@
         </p>
       }
     </section>
+
+    @if (googleOn && letters.google() !== null) {
+      <section class="pen" aria-label="How you open your letters">
+        @if (isAddingGoogle()) {
+          <div class="pen__card">
+            <p class="pen__note">
+              Choose the Google account to open your letters with. Only Google's id for it is kept, never its email.
+            </p>
+            <app-google-button (credential)="addGoogle($event)" />
+            <button class="aside" type="button" (click)="isAddingGoogle.set(false)">Never mind</button>
+          </div>
+        } @else {
+          <p class="pen__line">
+            @if (letters.google()) {
+              Google opens your letters too.
+              <button class="aside" type="button" [disabled]="isBusy()" (click)="removeGoogle()">Stop using Google</button>
+            } @else {
+              Open your letters with Google as well?
+              <button class="aside" type="button" (click)="isAddingGoogle.set(true)">Add Google sign-in</button>
+            }
+          </p>
+        }
+      </section>
+    }
 
     <section class="notecard" aria-label="Invites">
       @if (invite(); as draft) {

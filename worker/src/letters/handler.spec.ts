@@ -6,11 +6,14 @@ import type {
   InvitePreviewResponse,
   InviteRedeemResponse,
   LetterResponse,
+  GoogleOptionsResponse,
+  LettersMeResponse,
   LettersSessionResponse,
   PasskeyOptionsResponse,
   ThreadResponse,
 } from './contract';
 import { pairInks } from './contract';
+import { GOOGLE_KEYS_URL } from './google';
 import { handle, type LettersEnv } from './handler';
 import type { Passkeys } from './passkey';
 import { FakeD1 } from './testing/d1-fake';
@@ -62,6 +65,8 @@ interface Setup {
   readonly waited: Promise<unknown>[];
   call(method: string, path: string, options?: { as?: Person | string; body?: unknown; github?: string }): Promise<Response>;
   at: number;
+  /** What Google's key endpoint answers with. */
+  googleKeys: unknown;
 }
 
 function setup(overrides: Partial<LettersEnv> & { auth?: LimiterMode; writes?: LimiterMode } = {}): Setup {
@@ -94,6 +99,7 @@ function setup(overrides: Partial<LettersEnv> & { auth?: LimiterMode; writes?: L
     env,
     waited,
     at: NOW,
+    googleKeys: { keys: [] },
     async call(method, path, options = {}) {
       const headers: Record<string, string> = { Origin: ORIGIN, 'cf-connecting-ip': '203.0.113.9' };
       if (typeof options.as === 'string') headers['Authorization'] = `Bearer ${options.as}`;
@@ -105,10 +111,12 @@ function setup(overrides: Partial<LettersEnv> & { auth?: LimiterMode; writes?: L
         ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
       });
       const githubLogin = options.github;
-      const fetchImpl = (async () =>
-        githubLogin === undefined
+      const fetchImpl = (async (url: string) => {
+        if (url === GOOGLE_KEYS_URL) return Response.json(state.googleKeys, { headers: { 'Cache-Control': 'public, max-age=3600' } });
+        return githubLogin === undefined
           ? new Response('{}', { status: 401 })
-          : new Response(JSON.stringify({ login: githubLogin }), { status: 200 })) as typeof fetch;
+          : new Response(JSON.stringify({ login: githubLogin }), { status: 200 });
+      }) as typeof fetch;
       return handle(request, env, {
         fetchImpl,
         ctx: { waitUntil: (promise: Promise<unknown>) => void waited.push(promise) },
@@ -194,18 +202,19 @@ describe('letters: GitHub sessions', () => {
     expect(state.db.rowsOf('sessions').some((row) => row['token_hash'] === body.token)).toBe(false);
   });
 
-  it('refuses a GitHub user with no account while invites are closed, and makes one once they are open', async () => {
+  it('refuses every GitHub login but the owner, even once invites are open', async () => {
     expect((await setup().call('POST', 'session/github', { github: 'stranger' })).status).toBe(403);
-    const state = setup({ LETTERS_OPEN_INVITES: 'true' });
-    const body = (await (await state.call('POST', 'session/github', { github: 'Stranger' })).json()) as LettersSessionResponse;
-    expect(body.me.handle).toBe('stranger');
-    expect(body.canInvite).toBe(true);
+    const open = setup({ LETTERS_OPEN_INVITES: 'true' });
+    expect((await open.call('POST', 'session/github', { github: 'Stranger' })).status).toBe(403);
+    expect(open.db.rowsOf('accounts')).toHaveLength(3);
+    expect((await setup({ OWNER_LOGIN: '' }).call('POST', 'session/github', { github: OWNER })).status).toBe(403);
   });
 
-  it('gives a new GitHub account a free handle when its login is taken', async () => {
-    const state = setup({ LETTERS_OPEN_INVITES: 'true' });
-    const body = (await (await state.call('POST', 'session/github', { github: 'alice' })).json()) as LettersSessionResponse;
+  it("makes the owner's account on first sign-in, with a free handle when the login's is taken", async () => {
+    const state = setup({ OWNER_LOGIN: 'alice' });
+    const body = (await (await state.call('POST', 'session/github', { github: 'Alice' })).json()) as LettersSessionResponse;
     expect(body.me.handle).toBe('alice-2');
+    expect(body.canInvite).toBe(true);
   });
 
   it('signs out one session, or every session', async () => {
@@ -543,6 +552,161 @@ describe('letters: inks and envelopes', () => {
     expect((await state.call('PUT', 'with/alice/envelope', { as: ME, body: { envelope: 'velvet' } })).status).toBe(400);
     await state.call('PUT', 'with/alice/envelope', { as: ME, body: { envelope: null } });
     expect((await list(ME))?.envelope).toBeNull();
+  });
+});
+
+const GOOGLE_CLIENT = 'client-123.apps.googleusercontent.com';
+
+function base64Url(bytes: Uint8Array | string): string {
+  const raw = typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes;
+  return btoa(String.fromCharCode(...raw)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** A stand-in for Google: an RSA key whose public half the Worker fetches, and a way to sign ID tokens with it. */
+async function googleSigner(kid = 'key-1') {
+  const pair = (await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    true,
+    ['sign', 'verify'],
+  )) as CryptoKeyPair;
+  const jwk = (await crypto.subtle.exportKey('jwk', pair.publicKey)) as JsonWebKey;
+  return {
+    keys: { keys: [{ kty: 'RSA', n: jwk.n, e: jwk.e, kid, alg: 'RS256', use: 'sig' }] },
+    async sign(claims: Record<string, unknown>, headerKid = kid): Promise<string> {
+      const head = base64Url(JSON.stringify({ alg: 'RS256', kid: headerKid, typ: 'JWT' }));
+      const body = base64Url(JSON.stringify(claims));
+      const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, new TextEncoder().encode(`${head}.${body}`));
+      return `${head}.${body}.${base64Url(new Uint8Array(signature))}`;
+    },
+  };
+}
+
+describe('letters: Google sign-in', () => {
+  type Signer = Awaited<ReturnType<typeof googleSigner>>;
+
+  async function googleSetup(): Promise<{ state: Setup; google: Signer }> {
+    const state = setup({ GOOGLE_CLIENT_ID: GOOGLE_CLIENT });
+    const google = await googleSigner();
+    state.googleKeys = google.keys;
+    return { state, google };
+  }
+
+  /** A fresh nonce from the Worker, and a Google ID token carrying it (claims overridable). */
+  async function credential(state: Setup, google: Signer, sub: string, claims: Record<string, unknown> = {}) {
+    const options = (await (await state.call('POST', 'google/options')).json()) as GoogleOptionsResponse;
+    const nowSeconds = Math.floor(state.at / 1000);
+    const token = await google.sign({
+      iss: 'https://accounts.google.com',
+      aud: GOOGLE_CLIENT,
+      sub,
+      email: 'carol@example.com',
+      name: 'Carol Example',
+      iat: nowSeconds,
+      exp: nowSeconds + 3600,
+      nonce: options.nonce,
+      ...claims,
+    });
+    return { challengeId: options.challengeId, credential: token };
+  }
+
+  async function invite(state: Setup): Promise<string> {
+    const response = await state.call('POST', 'invites', { as: ME, body: { kind: 'correspond' } });
+    return ((await response.json()) as InviteCreateResponse).token;
+  }
+
+  it('is off until a client id is set', async () => {
+    const state = setup();
+    await signIn(state, ME);
+    expect((await state.call('POST', 'google/options')).status).toBe(503);
+  });
+
+  it('makes an account with Google from an invite, then signs in with Google, keeping only its id', async () => {
+    const { state, google } = await googleSetup();
+    await signIn(state, ME);
+    const token = await invite(state);
+    const redeemed = await state.call('POST', `invite/${token}/redeem`, {
+      body: { google: await credential(state, google, 'google-carol'), displayName: 'Carol', handle: 'carol' },
+    });
+    expect(redeemed.status).toBe(200);
+    const made = (await redeemed.json()) as InviteRedeemResponse;
+    expect(made.session?.me).toEqual({ handle: 'carol', displayName: 'Carol', ink: null });
+    expect(made.with?.handle).toBe('michael');
+    // Google's id is kept; the email and name in the token never are.
+    const stored = JSON.stringify(state.db.rowsOf('accounts'));
+    expect(stored).toContain('google-carol');
+    expect(stored).not.toContain('carol@example.com');
+    expect(stored).not.toContain('Carol Example');
+
+    const signedIn = await state.call('POST', 'session/google', { body: await credential(state, google, 'google-carol') });
+    const session = (await signedIn.json()) as LettersSessionResponse;
+    expect(session.me.handle).toBe('carol');
+    expect(((await (await state.call('GET', 'me', { as: session.token })).json()) as LettersMeResponse).google).toBe(true);
+    expect((await state.call('GET', 'with/michael', { as: session.token })).status).toBe(200);
+  });
+
+  it('never makes an account from a Google sign-in alone', async () => {
+    const { state, google } = await googleSetup();
+    const response = await state.call('POST', 'session/google', { body: await credential(state, google, 'google-nobody') });
+    expect(response.status).toBe(403);
+    expect(state.db.rowsOf('accounts')).toHaveLength(3);
+  });
+
+  it('accepts an invite as the account a Google account already opens, so it makes no second account', async () => {
+    const { state, google } = await googleSetup();
+    await signIn(state, ME, BOB);
+    expect((await state.call('PUT', 'me/google', { as: BOB, body: await credential(state, google, 'google-bob') })).status).toBe(200);
+    const accounts = state.db.rowsOf('accounts').length;
+    const redeemed = await state.call('POST', `invite/${await invite(state)}/redeem`, {
+      body: { google: await credential(state, google, 'google-bob'), displayName: 'Someone else', handle: 'someone-else' },
+    });
+    expect(((await redeemed.json()) as InviteRedeemResponse).session?.me.handle).toBe('bob');
+    expect(state.db.rowsOf('accounts')).toHaveLength(accounts);
+    expect((await state.call('GET', 'with/michael', { as: BOB })).status).toBe(200);
+    // Your own invite, opened with your own Google, is still your own invite.
+    await state.call('PUT', 'me/google', { as: ME, body: await credential(state, google, 'google-me') });
+    const own = await state.call('POST', `invite/${await invite(state)}/redeem`, { body: { google: await credential(state, google, 'google-me') } });
+    expect(own.status).toBe(409);
+  });
+
+  it('refuses a token that is not Google\'s, not for this site, stale, or made for another sign-in', async () => {
+    const { state, google } = await googleSetup();
+    await signIn(state, ALICE);
+    await state.call('PUT', 'me/google', { as: ALICE, body: await credential(state, google, 'google-alice') });
+    const attempt = async (body: unknown) => (await state.call('POST', 'session/google', { body })).status;
+    expect(await attempt(await credential(state, google, 'google-alice'))).toBe(200);
+    expect(await attempt(await credential(state, google, 'google-alice', { aud: 'someone-elses-client' }))).toBe(401);
+    expect(await attempt(await credential(state, google, 'google-alice', { iss: 'https://evil.example' }))).toBe(401);
+    expect(await attempt(await credential(state, google, 'google-alice', { exp: Math.floor(state.at / 1000) - 120 }))).toBe(401);
+    expect(await attempt(await credential(state, google, 'google-alice', { iat: Math.floor(state.at / 1000) + 600 }))).toBe(401);
+    expect(await attempt(await credential(state, google, 'google-alice', { nonce: 'a-nonce-the-worker-never-issued' }))).toBe(401);
+    // Signed by a key that isn't Google's, under the name of Google's key.
+    const impostor = await googleSigner();
+    const forged = await credential(state, impostor, 'google-alice');
+    expect(await attempt(forged)).toBe(401);
+    // A challenge is good once: the same token can't be replayed.
+    const once = await credential(state, google, 'google-alice');
+    expect(await attempt(once)).toBe(200);
+    expect(await attempt(once)).toBe(401);
+    expect(await attempt({ challengeId: 'nope', credential: 'not.a.token' })).toBe(401);
+  });
+
+  it('adds Google to an account, refuses a Google account another uses, and keeps a way in when taking it off', async () => {
+    const { state, google } = await googleSetup();
+    await signIn(state, ME, ALICE, BOB);
+    const added = await state.call('PUT', 'me/google', { as: ALICE, body: await credential(state, google, 'google-alice') });
+    expect(((await added.json()) as LettersMeResponse).google).toBe(true);
+    const taken = await state.call('PUT', 'me/google', { as: BOB, body: await credential(state, google, 'google-alice') });
+    expect(taken.status).toBe(409);
+    // Alice has no passkey here: Google is her only way in, so it stays.
+    expect((await state.call('DELETE', 'me/google', { as: ALICE })).status).toBe(409);
+    state.db.sqlite
+      .prepare("INSERT INTO passkeys (credential_id, account_id, public_key, counter, transports, created_at) VALUES ('cred-a', ?, 'pk', 0, '[]', ?)")
+      .run(ALICE.id, new Date(NOW).toISOString());
+    const removed = await state.call('DELETE', 'me/google', { as: ALICE });
+    expect(((await removed.json()) as LettersMeResponse).google).toBe(false);
+    // The owner's GitHub is a way in too.
+    await state.call('PUT', 'me/google', { as: ME, body: await credential(state, google, 'google-me') });
+    expect((await state.call('DELETE', 'me/google', { as: ME })).status).toBe(200);
   });
 });
 

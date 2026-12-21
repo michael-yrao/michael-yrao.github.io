@@ -60,11 +60,17 @@
               </p>
               <div class="card__actions">
                 <button class="wax" type="submit" [disabled]="isBusy()">Save a passkey and begin</button>
+                @if (googleOn) {
+                  <span class="card__or">or</span>
+                  <app-google-button (credential)="withGoogle($event)" />
+                }
               </div>
             </form>
             <div class="returning">
               <h2 class="newcomer__title">Already write letters here?</h2>
-              <p class="card__muted">Open your letters, then accept as yourself.</p>
+              <p class="card__muted">
+                Open your letters, then accept as yourself.@if (googleOn) { If Google opens your letters, use the Google button above.}
+              </p>
               <div class="card__actions">
                 <button class="aside" type="button" [disabled]="isBusy()" (click)="passkeySignIn()">Open with your passkey</button>
               </div>

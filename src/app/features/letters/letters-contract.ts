@@ -86,7 +86,8 @@ export function letterNameProblem(name: string): LetterNameProblem | null {
 
 export interface LetterPerson { handle: string; displayName: string; ink: LetterInk | null }
 export interface LettersSessionResponse { token: string; expiresAt: string; me: LetterPerson; canInvite: boolean }
-export interface LettersMeResponse { me: LetterPerson; canInvite: boolean }
+/** `google`: whether this account can be opened with Google. */
+export interface LettersMeResponse { me: LetterPerson; canInvite: boolean; google: boolean }
 export interface Correspondence {
   with: LetterPerson;
   lastSentAt: string | null;
@@ -135,6 +136,20 @@ export interface PasskeyOptionsResponse { challengeId: string; options: Record<s
 export interface PasskeyVerifyRequest { challengeId: string; response: Record<string, unknown> }
 /** The name and handle someone new chooses for the account a `correspond` invite makes. */
 export interface NewAccountProfile { displayName: string; handle: string }
-/** Signed in: no body, and the caller accepts as themselves. Signed out: the passkey made from register-options. */
-export interface InviteRedeemRequest { challengeId?: string; response?: Record<string, unknown> }
+/** A Google sign-in: the nonce the Worker issued for it, to be put into the ID token Google signs. */
+export interface GoogleOptionsResponse { challengeId: string; nonce: string }
+/** The ID token Google signed (its "credential"), with the challenge whose nonce it carries. */
+export interface GoogleCredential { challengeId: string; credential: string }
+/**
+ * Signed in: no body, and the caller accepts as themselves. Signed out: the passkey made from
+ * register-options, or `google` with the name and handle chosen for a new account (a Google account
+ * that already opens letters accepts as that account instead).
+ */
+export interface InviteRedeemRequest {
+  challengeId?: string;
+  response?: Record<string, unknown>;
+  google?: GoogleCredential;
+  displayName?: string;
+  handle?: string;
+}
 export interface InviteRedeemResponse { session: LettersSessionResponse | null; with: LetterPerson | null }

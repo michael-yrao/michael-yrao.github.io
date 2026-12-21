@@ -1,8 +1,9 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
+import { GOOGLE_CLIENT, LetterGoogleButtonComponent } from './letter-google-button.component';
 import { LetterInkPickerComponent } from './letter-ink-picker.component';
-import { InvitePreviewResponse, InviteRedeemResponse, LetterInk } from './letters-contract';
+import { GoogleCredential, InvitePreviewResponse, InviteRedeemResponse, LetterInk } from './letters-contract';
 import { LettersDeskComponent } from './letters-desk.component';
 import { LETTERS_API_URL, LettersSessionService } from './letters-session.service';
 import { STATUS_CONFLICT, handleFromName, inkOfHandle, initialOf, isHandleShaped } from './letters-view';
@@ -15,6 +16,8 @@ const MESSAGE_OWN = "That's your own invite: send it to the person you want to w
 export const MESSAGE_NEEDS_NAME = 'Write the name you go by.';
 export const MESSAGE_BAD_HANDLE = 'A handle is 2 to 32 lowercase letters or numbers, with single dashes between.';
 export const MESSAGE_HANDLE_TAKEN = 'Someone already has that handle. Choose another.';
+export const MESSAGE_GOOGLE_NEW = "That Google account doesn't open any letters yet. Write your name and handle above, then continue with Google again.";
+const MESSAGE_GOOGLE_FAILED = "Google didn't sign you in. Try again.";
 
 /**
  * /letter/invite/:token. A "write with me" invite is accepted as whoever is signed in, or opened by
@@ -24,7 +27,7 @@ export const MESSAGE_HANDLE_TAKEN = 'Someone already has that handle. Choose ano
  */
 @Component({
   selector: 'app-letter-invite',
-  imports: [RouterLink, LettersDeskComponent, LetterInkPickerComponent],
+  imports: [RouterLink, LettersDeskComponent, LetterInkPickerComponent, LetterGoogleButtonComponent],
   templateUrl: './letter-invite.component.html',
   styleUrls: ['./letter-invite.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -50,6 +53,8 @@ export class LetterInviteComponent implements OnInit {
   readonly name = signal('');
   readonly handle = signal('');
   private isHandleEdited = false;
+  /** Whether this site has a Google client id: without one there is no Google button. */
+  readonly googleOn = inject(GOOGLE_CLIENT) !== '';
 
   ngOnInit(): void {
     void this.loadPreview();
@@ -81,6 +86,29 @@ export class LetterInviteComponent implements OnInit {
       if (redeemed === 'failed') return this.problem.set(MESSAGE_PASSKEY);
       // The account exists only now, so the ink waits until here. If keeping it fails, the person
       // still lands in their letters and can choose it again from the desk.
+      const ink = this.ink();
+      if (ink !== null && redeemed.session !== null) await this.letters.setInk(ink);
+      void this.router.navigateByUrl(this.landingOf(redeemed));
+    } finally {
+      this.isBusy.set(false);
+    }
+  }
+
+  /**
+   * Opened with Google: a Google account that already opens letters accepts as that account, and
+   * a new one makes an account under the name and handle on the form (sent only when they'd do).
+   */
+  async withGoogle(credential: GoogleCredential): Promise<void> {
+    if (this.isBusy()) return;
+    const typed = { displayName: this.name().trim(), handle: this.handle() };
+    const profile = typed.displayName !== '' && isHandleShaped(typed.handle) ? typed : null;
+    this.isBusy.set(true);
+    this.problem.set('');
+    try {
+      const redeemed = await this.letters.redeemWithGoogle(this.token, credential, profile);
+      if (redeemed === 'handle-taken') return this.problem.set(MESSAGE_HANDLE_TAKEN);
+      if (redeemed === 'invalid-profile') return this.problem.set(profile === null ? MESSAGE_GOOGLE_NEW : MESSAGE_BAD_HANDLE);
+      if (redeemed === 'failed') return this.problem.set(MESSAGE_GOOGLE_FAILED);
       const ink = this.ink();
       if (ink !== null && redeemed.session !== null) await this.letters.setInk(ink);
       void this.router.navigateByUrl(this.landingOf(redeemed));

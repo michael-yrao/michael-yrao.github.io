@@ -179,8 +179,8 @@ ignores it.
 ## Letters
 
 `/letter` (site: `src/app/features/letters/`; Worker: `worker/src/letters/`, setup and routes in
-`worker/README.md` "Letters") is private two-person correspondence: invite link + passkey for
-correspondents, GitHub for a GitHub account, D1 (`LETTERS` binding) as the store, letters sealed with
+`worker/README.md` "Letters") is private two-person correspondence: one "write with me" invite link,
+then a passkey or Google for correspondents (GitHub for the owner only, carried over from the site's sign-in), D1 (`LETTERS` binding) as the store, letters sealed with
 AES-256-GCM at rest, an encrypted snapshot in a private backup repo. Rules that hold it together:
 
 - `worker/src/letters/contract.ts` is mirrored byte-for-byte in `src/app/features/letters/letters-contract.ts`; change both in the same edit (`npm run check:contract-mirror`).
@@ -189,6 +189,7 @@ AES-256-GCM at rest, an encrypted snapshot in a private backup repo. Rules that 
 - A letter is referred to by its name, never its number: links end in `letterSlug(name)` and quotes cite `[name]`. A name is optional to type: one sent without is given `datedName(writtenOn, n)`, e.g. `2026.01.02-2` (the writer's date, the Worker's clock in the time zone the page sends at sealing, then the pair's nth letter of that date, both people counted; the zone is sealed with the letter and heads it with the writer's time), and a typed name in that form is refused (`dated-name`), so the shape alone marks a dated name; the site reads it out with `letterWords` ("the second letter of January 2"). Names are unique per pair by slug, held by the `name_key` HMAC column (names are sealed). `number` stays for ordering only; don't show it.
 - A letter or pair the caller isn't in answers 404, never 403. Every letter query in `store.ts` is scoped to the caller's pairs; keep it that way.
 - `LETTERS_OPEN_INVITES` (wrangler vars) is the switch from owner-only invites to anyone inviting. It is `"false"` until the owner decides otherwise.
+- An invite never makes a second account: someone signed in accepts as themselves, and a Google account that already opens letters accepts as that account. A way in (passkey, Google) is added only while signed in, and accounts are never matched by email; only Google's `sub` is stored. `GOOGLE_CLIENT_ID` lives in both tomls and in `site-links.ts`; change them together.
 - The site's markup parser is shared (`src/app/shared/markup/blocks.ts`); quotes are opt-in (`{ quotes: true }`), off for the diary.
 - Letters are their own world so they can move off this site: `app.component` hides the site bar and footer on `/letter*`, every page sits inside `LettersDeskComponent` (fonts, colours, the signed-in bar), and `_letters.scss` reads none of the site's theme tokens. Keep new letters styling on the `--desk`/`--paper`/`--ink*` properties, not `--color-*`.
 - Each person picks their ink (`PUT me`); `pairInks` in the contract decides a pair's two inks for anyone who hasn't (the same on both sides), and the Worker stamps each letter with its writer's ink at send, so a letter, and a quote of it, keeps its colour when the pen changes. Colours live on the site (`INKS`); ink names live in the contract.

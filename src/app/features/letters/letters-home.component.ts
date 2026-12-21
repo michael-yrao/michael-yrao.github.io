@@ -2,10 +2,12 @@ import { ChangeDetectionStrategy, Component, OnInit, computed, effect, inject, s
 import { DOCUMENT } from '@angular/common';
 import { RouterLink } from '@angular/router';
 
+import { GOOGLE_CLIENT, LetterGoogleButtonComponent } from './letter-google-button.component';
 import { LetterInkPickerComponent } from './letter-ink-picker.component';
 import {
   Correspondence,
   CorrespondencesResponse,
+  GoogleCredential,
   InviteCreateResponse,
   InviteKind,
   LETTER_ENVELOPES,
@@ -30,6 +32,10 @@ const COPIED_MS = 2000;
 const MESSAGE_UNREACHABLE = "Couldn't reach the server.";
 const MESSAGE_PASSKEY = "That passkey didn't sign you in.";
 const MESSAGE_INVITE_FAILED = "Couldn't make the invite.";
+export const MESSAGE_GOOGLE_NO_ACCOUNT = 'No letters open with that Google account. If you were invited, open your invite link.';
+const MESSAGE_GOOGLE_FAILED = "Google didn't sign you in. Try again.";
+const MESSAGE_GOOGLE_TAKEN = "That Google account already opens someone else's letters.";
+const MESSAGE_GOOGLE_LAST = 'Google is the only way into your letters right now. Add a device with a passkey first.';
 const MESSAGE_INVITES_CLOSED = 'Only the site owner can invite people for now.';
 const MESSAGE_INK_FAILED = "Couldn't change your ink. Your letters keep the one they had.";
 const MESSAGE_ENVELOPE_FAILED = "Couldn't change the envelope.";
@@ -60,7 +66,7 @@ export function stackOf(entry: Correspondence): 1 | 2 | 3 {
 /** /letter: sign in, then an envelope for each person you write to, and invites. */
 @Component({
   selector: 'app-letters-home',
-  imports: [RouterLink, LettersDeskComponent, LetterInkPickerComponent],
+  imports: [RouterLink, LettersDeskComponent, LetterInkPickerComponent, LetterGoogleButtonComponent],
   templateUrl: './letters-home.component.html',
   styleUrls: ['./letters-home.component.scss', './letters-envelopes.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -77,6 +83,9 @@ export class LettersHomeComponent implements OnInit {
   readonly inviteUrl = signal('');
   readonly isCopied = signal(false);
   readonly isInkOpen = signal(false);
+  readonly isAddingGoogle = signal(false);
+  /** Whether this site has a Google client id: without one there is no Google button. */
+  readonly googleOn = inject(GOOGLE_CLIENT) !== '';
   /** The handle whose envelope choices are showing, or null. */
   readonly choosingFor = signal<string | null>(null);
   readonly envelopes = ENVELOPES;
@@ -120,8 +129,32 @@ export class LettersHomeComponent implements OnInit {
     }
   }
 
-  githubSignIn(): void {
-    this.letters.githubSignIn('/letter');
+  /** A Google sign-in opens only an account that already uses that Google account. */
+  async googleSignIn(credential: GoogleCredential): Promise<void> {
+    this.error.set('');
+    const result = await this.letters.googleSignIn(credential);
+    if (result === 'no-account') this.error.set(MESSAGE_GOOGLE_NO_ACCOUNT);
+    else if (result === 'failed') this.error.set(MESSAGE_GOOGLE_FAILED);
+  }
+
+  async addGoogle(credential: GoogleCredential): Promise<void> {
+    this.error.set('');
+    const result = await this.letters.addGoogle(credential);
+    if (result === 'ok') this.isAddingGoogle.set(false);
+    else this.error.set(result === 'taken' ? MESSAGE_GOOGLE_TAKEN : MESSAGE_GOOGLE_FAILED);
+  }
+
+  async removeGoogle(): Promise<void> {
+    if (this.isBusy()) return;
+    this.isBusy.set(true);
+    this.error.set('');
+    try {
+      const result = await this.letters.removeGoogle();
+      if (result === 'last-way-in') this.error.set(MESSAGE_GOOGLE_LAST);
+      else if (result !== 'ok') this.error.set(MESSAGE_GOOGLE_FAILED);
+    } finally {
+      this.isBusy.set(false);
+    }
   }
 
   openInvite(kind: InviteKind): void {

@@ -3,6 +3,8 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import { AuthService } from '../../core/auth/auth.service';
 import { WORKER_API_URL } from '../../core/data/site-links';
 import {
+  GoogleCredential,
+  GoogleOptionsResponse,
   InviteRedeemResponse,
   LetterInk,
   LetterPerson,
@@ -19,8 +21,14 @@ const STATUS_BAD_REQUEST = 400;
 const STATUS_UNAUTHORIZED = 401;
 const STATUS_CONFLICT = 409;
 
+const STATUS_FORBIDDEN = 403;
+
 /** Why an invite didn't make an account: the handle is someone else's, the name or handle won't do, or anything else. */
 export type InviteProblem = 'handle-taken' | 'invalid-profile' | 'failed';
+/** How a Google sign-in went: in, a Google account that opens no letters, or refused (stale, cancelled, unreachable). */
+export type GoogleSignIn = 'ok' | 'no-account' | 'failed';
+/** How adding or removing Google went. */
+export type GoogleChange = 'ok' | 'taken' | 'last-way-in' | 'failed';
 
 /** What the letters session keeps between visits: the bearer, its expiry and who it signs in. */
 export interface StoredLettersSession {
@@ -76,13 +84,24 @@ function writeStored(value: StoredLettersSession | null): void {
   }
 }
 
+/** The `error` code of a refusal, or '' when its body has none. */
+async function errorOf(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: unknown };
+    return typeof body.error === 'string' ? body.error : '';
+  } catch {
+    return '';
+  }
+}
+
 async function loadPasskeyBrowser(): Promise<PasskeyBrowser> {
   return (await import('@simplewebauthn/browser')) as unknown as PasskeyBrowser;
 }
 
 /**
  * The letters sign-in, separate from the site's GitHub session: a letters bearer token minted from
- * a passkey or (for a GitHub account) from the GitHub token. Correspondents never need GitHub.
+ * a passkey, from Google, or (for the site owner only) from the site's GitHub sign-in, which the
+ * letters pages never offer: the owner signs in on the site, and `ensure()` carries it over.
  */
 @Injectable({ providedIn: 'root' })
 export class LettersSessionService {
@@ -93,6 +112,8 @@ export class LettersSessionService {
   readonly session = signal<StoredLettersSession | null>(readStored());
   readonly me = computed(() => this.session()?.me ?? null);
   readonly canInvite = computed(() => this.session()?.canInvite ?? false);
+  /** Whether the signed-in account opens with Google; null until the Worker has said. */
+  readonly google = signal<boolean | null>(null);
   readonly isGithubSignedIn = this.auth.isSignedIn;
 
   private inFlight: Promise<boolean> | null = null;
@@ -105,10 +126,6 @@ export class LettersSessionService {
       this.inFlight = null;
     });
     return this.inFlight;
-  }
-
-  githubSignIn(returnUrl: string): void {
-    this.auth.signIn(returnUrl);
   }
 
   /** Signs in with a passkey saved on this device (or synced to it). False when cancelled or refused. */
@@ -156,6 +173,68 @@ export class LettersSessionService {
     return redeemed;
   }
 
+  /** A nonce for one Google sign-in, or null when Google is off or the Worker is unreachable. */
+  googleOptions(): Promise<GoogleOptionsResponse | null> {
+    return this.post<GoogleOptionsResponse>('google/options', {});
+  }
+
+  /** Signs in with Google, into the account that already opens with that Google account. */
+  async googleSignIn(credential: GoogleCredential): Promise<GoogleSignIn> {
+    try {
+      const response = await fetch(`${LETTERS_API_URL}session/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(credential),
+      });
+      if (response.status === STATUS_FORBIDDEN) return 'no-account';
+      if (!response.ok) return 'failed';
+      this.store((await response.json()) as LettersSessionResponse);
+      this.google.set(true);
+      return 'ok';
+    } catch {
+      return 'failed';
+    }
+  }
+
+  /**
+   * Opens a "write with me" invite with Google: as the account that Google account already opens,
+   * or as a new account under `profile`. `invalid-profile` means a new account needs a name and handle.
+   */
+  async redeemWithGoogle(
+    token: string,
+    credential: GoogleCredential,
+    profile: NewAccountProfile | null,
+  ): Promise<InviteRedeemResponse | InviteProblem> {
+    try {
+      const response = await fetch(`${LETTERS_API_URL}invite/${token}/redeem`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ google: credential, ...(profile ?? {}) }),
+      });
+      if (response.status === STATUS_CONFLICT) return (await errorOf(response)) === 'handle-taken' ? 'handle-taken' : 'failed';
+      if (response.status === STATUS_BAD_REQUEST) return 'invalid-profile';
+      if (!response.ok) return 'failed';
+      const redeemed = (await response.json()) as InviteRedeemResponse;
+      if (redeemed.session) {
+        this.store(redeemed.session);
+        this.google.set(true);
+      }
+      return redeemed;
+    } catch {
+      return 'failed';
+    }
+  }
+
+  /** Adds Google to the signed-in account. */
+  async addGoogle(credential: GoogleCredential): Promise<GoogleChange> {
+    return this.changeGoogle(await this.request('me/google', { method: 'PUT', body: JSON.stringify(credential) }).catch(() => null));
+  }
+
+  /** Takes Google off the signed-in account; refused while it is the only way in. */
+  async removeGoogle(): Promise<GoogleChange> {
+    return this.changeGoogle(await this.request('me/google', { method: 'DELETE' }).catch(() => null));
+  }
+
   /** A call to a letters route with the bearer; a 401 signs the letters session out. */
   async request(path: string, init: RequestInit = {}): Promise<Response> {
     const token = this.session()?.token;
@@ -197,9 +276,18 @@ export class LettersSessionService {
     this.clear();
   }
 
+  private async changeGoogle(response: Response | null): Promise<GoogleChange> {
+    if (response === null) return 'failed';
+    if (response.status === STATUS_CONFLICT) return (await errorOf(response)) === 'last-way-in' ? 'last-way-in' : 'taken';
+    if (!response.ok) return 'failed';
+    this.keepMe((await response.json()) as LettersMeResponse);
+    return 'ok';
+  }
+
   private keepMe(answer: LettersMeResponse): void {
     const current = this.session();
     if (current === null || typeof answer?.me?.handle !== 'string') return;
+    if (typeof answer.google === 'boolean') this.google.set(answer.google);
     const stored: StoredLettersSession = { ...current, me: answer.me, canInvite: answer.canInvite };
     writeStored(stored);
     this.session.set(stored);
@@ -208,6 +296,7 @@ export class LettersSessionService {
   private clear(): void {
     writeStored(null);
     this.session.set(null);
+    this.google.set(null);
   }
 
   private store(session: LettersSessionResponse): void {

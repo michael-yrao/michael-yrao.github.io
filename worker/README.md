@@ -164,19 +164,25 @@ For local dev, put `DIARY_PASSWORD` and a throwaway `DIARY_BACKUP_KEY` in `worke
 correspondence; both people read every sent letter in it, and nobody else can. Letters live in the
 D1 database bound as `LETTERS` (`migrations/` holds its schema), never in this repo or in KV.
 
-**Who is who.** An account is a handle (the URL segment, `/letter/<handle>`), a display name and
-either a GitHub login or one or more passkeys. `OWNER_LOGIN`'s account is made on its first GitHub
-sign-in; everyone else joins through an invite link and saves a passkey. Sign-in returns a letters
+**Who is who.** An account is a handle (the URL segment, `/letter/<handle>`), a display name and its
+ways in: passkeys, a Google account (`google_sub`, migration 0004), and for `OWNER_LOGIN` alone a
+GitHub login. The owner's account is made on its first GitHub sign-in, which the site carries over
+from its own GitHub sign-in (the letters pages offer no GitHub button). Everyone else joins through a
+"write with me" invite and chooses their own name and handle there. A way in is added only while
+signed in with another, and accounts are never matched by email. Sign-in returns a letters
 session: a random bearer token whose SHA-256 hash is a row in `sessions` (30 days; sign-out deletes
 it). The site keeps it in localStorage, because the site and the Worker are cross-site and Safari
 drops third-party cookies.
 
 | Route | Who | Does |
 |---|---|---|
-| `POST /letters/session/github` | a GitHub token | A letters session for the GitHub account; a new account only for `OWNER_LOGIN`, or anyone once invites are open. |
+| `POST /letters/session/github` | a GitHub token | A letters session for `OWNER_LOGIN` (made on first sign-in); any other login is refused `403 no-account`, even with invites open. |
+| `POST /letters/google/options` | anyone | A nonce for one Google sign-in, good once, for 30 minutes (the button holds it from page load). `503 google-off` while `GOOGLE_CLIENT_ID` is empty. |
+| `POST /letters/session/google` `{challengeId, credential}` | a Google ID token | A letters session for the account that uses that Google account; `403 no-account` otherwise, since Google never makes an account here. |
+| `PUT` or `DELETE /letters/me/google` | a session | Adds Google to your account (`409 google-taken` when another account uses it), or takes it off (`409 last-way-in` while it is your only way in). |
 | `POST /letters/passkey/options`, `POST /letters/passkey/verify` | anyone | Passkey sign-in (discoverable credential, user verification required). The challenge is single use and lasts 5 minutes. |
-| `POST /letters/invites` | a session | An invite link token, shown once (only its hash is stored), single use, 7 days. `new-account` and `correspond` need the owner while `LETTERS_OPEN_INVITES` is `"false"`; `add-device` works for your own account, or for anyone's when you are the owner (account recovery). |
-| `GET /letters/invite/<token>`, `POST …/register-options`, `POST …/redeem` | the link | Preview, then save a passkey (new account or new device) or, signed in, accept a `correspond` invite. |
+| `POST /letters/invites` | a session | An invite link token, shown once (only its hash is stored), single use, 7 days. `correspond` ("write with me", with an optional suggested name) needs the owner while `LETTERS_OPEN_INVITES` is `"false"`; `add-device` works for your own account, or for anyone's when you are the owner (account recovery). |
+| `GET /letters/invite/<token>`, `POST …/register-options`, `POST …/redeem` | the link | Preview, then: signed in, redeem with no body to accept as yourself (two people already paired just use it up); signed out and new, `register-options` with `{displayName, handle}` (bound to the challenge, `409 handle-taken`) and redeem with the passkey; or redeem with `{google, displayName?, handle?}`, where a Google account that already opens letters accepts as that account and a new one makes an account under the name and handle. |
 | `GET /letters/me`, `POST /letters/session/signout[?all=1]` | a session | Who you are; sign out here or everywhere. |
 | `PUT /letters/me` `{ink}` | a session | The ink you write in from now on (one of the contract's `LETTER_INKS`, or `null` for the one picked for you). Letters already sent keep theirs. |
 | `GET /letters/correspondences` | a session | Your pairs, with letter and unread counts and the envelope you chose for each. |
@@ -223,11 +229,18 @@ change of pen recolours nothing already sent. An envelope is one row of `envelop
 D1 holds only ciphertext. The Worker can decrypt, so the operator could too: this protects against a
 leaked database or backup, not against the operator.
 
+**Google ID tokens** are checked in `src/letters/google.ts` with no Google library: RS256 against
+Google's published keys (fetched from `www.googleapis.com/oauth2/v3/certs` and kept for their
+max-age), issuer `accounts.google.com`, audience `GOOGLE_CLIENT_ID`, unexpired (a minute's clock
+skew either way), and the nonce of a challenge the Worker issued, used up on the spot. Only `sub` is
+kept; the token's email and name are not.
+
 Setup, once:
 
 1. `npx wrangler d1 create po-letters`, then put its id in `database_id` in **both** `wrangler.toml` and `wrangler.coach.toml`.
 2. Secrets (`npx wrangler secret put <name>`): `LETTERS_KEY` and `LETTERS_BACKUP_KEY`, each 32 random bytes in base64 (`openssl rand -base64 32`), kept in a password manager (lose `LETTERS_KEY` and no letter can be read); `LETTERS_BACKUP_TOKEN`, a fine-grained GitHub token with Contents read/write on the backup repo only (not the diary's token).
 3. Create the private repo named by `LETTERS_BACKUP_REPO`, with a first commit on `main`.
+4. Google sign-in (optional; off while the client id is empty): in the Google Cloud console, make a project, set up the OAuth consent screen (External, the app's name, scopes `openid` only, which need no Google review), then Credentials → Create credentials → OAuth client ID → Web application, with the site's origin (`https://progressiveoverflow.com`, plus `http://localhost:4200` for dev) under Authorized JavaScript origins. Put the client id (it is public) in `GOOGLE_CLIENT_ID` in **both** tomls and in `GOOGLE_CLIENT_ID` in `src/app/core/data/site-links.ts`, in the same commit.
 
 `worker.yml` runs `wrangler d1 migrations apply LETTERS --remote` before every deploy, so a new
 migration file ships with the code that needs it.

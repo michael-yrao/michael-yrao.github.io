@@ -1,12 +1,20 @@
-import { signal } from '@angular/core';
+import { Provider, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
 import { vi } from 'vitest';
 
 import { AuthService } from '../../core/auth/auth.service';
-import { MESSAGE_BAD_HANDLE, MESSAGE_HANDLE_TAKEN, MESSAGE_NEEDS_NAME, LetterInviteComponent } from './letter-invite.component';
+import { GOOGLE_CLIENT, GoogleIdentityLoader } from './letter-google-button.component';
+import {
+  MESSAGE_BAD_HANDLE,
+  MESSAGE_GOOGLE_NEW,
+  MESSAGE_HANDLE_TAKEN,
+  MESSAGE_NEEDS_NAME,
+  LetterInviteComponent,
+} from './letter-invite.component';
 import { InvitePreviewResponse } from './letters-contract';
 import { LETTERS_SESSION_KEY, LettersSessionService } from './letters-session.service';
+import { fakeGoogle } from './testing/fake-google';
 
 const TOKEN = 'b'.repeat(64);
 const MICHAEL = { handle: 'michael', displayName: 'Michael', ink: null };
@@ -26,13 +34,14 @@ function worker(answers: Record<string, Answer>) {
   });
 }
 
-async function setup(): Promise<{ fixture: ComponentFixture<LetterInviteComponent>; navigate: ReturnType<typeof vi.fn> }> {
+async function setup(extra: Provider[] = []): Promise<{ fixture: ComponentFixture<LetterInviteComponent>; navigate: ReturnType<typeof vi.fn> }> {
   TestBed.configureTestingModule({
     providers: [
       { provide: AuthService, useValue: { isSignedIn: signal(false), getToken: async () => null, signIn: vi.fn() } },
       // After provideRouter, which brings its own ActivatedRoute.
       provideRouter([]),
       { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({ token: TOKEN }) } } },
+      ...extra,
     ],
   });
   const navigate = vi.fn(async () => true);
@@ -119,6 +128,44 @@ describe('LetterInviteComponent', () => {
     await fixture.componentInstance.accept();
     const redeem = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/redeem'));
     expect(redeem?.[1]?.body).toBeUndefined();
+    expect(navigate).toHaveBeenCalledWith('/letter/michael');
+  });
+
+  it('opens the invite with Google: a new Google account needs the name and handle, which go with it', async () => {
+    const fake = fakeGoogle();
+    const bodies: unknown[] = [];
+    const fetchMock = worker({
+      [`GET invite/${TOKEN}`]: () => reply({ ...PREVIEW, displayName: '' }),
+      'POST google/options': () => reply({ challengeId: 'g1', nonce: 'n1' }),
+      [`POST invite/${TOKEN}/redeem`]: (init) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        bodies.push(body);
+        if (body['handle'] === undefined) return reply({ error: 'invalid-profile' }, 400);
+        return reply({ session: { token: 't', expiresAt: '2999-01-01T00:00:00Z', me: { handle: 'zo', displayName: 'Zo', ink: null }, canInvite: false }, with: MICHAEL });
+      },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { fixture, navigate } = await setup([
+      { provide: GOOGLE_CLIENT, useValue: 'client-1' },
+      { provide: GoogleIdentityLoader, useValue: { load: async () => fake.google } },
+    ]);
+    // The button draws once the card is up: after its own render, Google's script and a nonce.
+    for (let turn = 0; turn < 3; turn++) {
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve));
+      fixture.detectChanges();
+    }
+    expect(text(fixture)).toContain('Continue with Google');
+    const component = fixture.componentInstance;
+
+    // Nothing typed yet: the Google account might already open letters, so it is tried without a profile.
+    await component.withGoogle({ challengeId: 'g1', credential: 'token-a' });
+    expect(bodies[0]).toEqual({ google: { challengeId: 'g1', credential: 'token-a' } });
+    expect(component.problem()).toBe(MESSAGE_GOOGLE_NEW);
+
+    component.onName('Zo');
+    await component.withGoogle({ challengeId: 'g2', credential: 'token-b' });
+    expect(bodies[1]).toEqual({ google: { challengeId: 'g2', credential: 'token-b' }, displayName: 'Zo', handle: 'zo' });
     expect(navigate).toHaveBeenCalledWith('/letter/michael');
   });
 });

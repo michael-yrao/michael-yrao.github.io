@@ -14,6 +14,7 @@ import {
   pairInks,
   type CorrespondencesResponse,
   type DraftInput,
+  type GoogleOptionsResponse,
   type InviteCreateResponse,
   type InviteKind,
   type InvitePreviewResponse,
@@ -29,11 +30,13 @@ import {
   type ThreadResponse,
 } from './contract';
 import { randomHex } from './encoding';
+import { googleSubject } from './google';
 import { webAuthnPasskeys, type Passkeys, type Relying } from './passkey';
 import { citedSlugs, isPassageOf, quotesOf } from './quotes';
 import { nameKeyOf, openLetter, sealLetter } from './seal';
 import {
   accountByGithub,
+  accountByGoogle,
   accountByHandle,
   accountById,
   claimInvite,
@@ -61,6 +64,7 @@ import {
   sendDraft,
   type SendOutcome,
   sentLettersNamed,
+  setAccountGoogle,
   setEnvelope,
   sessionAccount,
   takeChallenge,
@@ -82,6 +86,11 @@ export const MAX_NAME_CHARS = 80;
 export const SESSION_DAYS = 30;
 export const INVITE_DAYS = 7;
 export const CHALLENGE_MINUTES = 5;
+/**
+ * A Google nonce is put into Google's button when the page opens, not when it is pressed, so it lasts
+ * longer than a passkey challenge. It is still good for one sign-in only.
+ */
+export const GOOGLE_CHALLENGE_MINUTES = 30;
 
 const MS_PER_MINUTE = 60_000;
 const MS_PER_DAY = 86_400_000;
@@ -107,6 +116,7 @@ const RESERVED_HANDLES: ReadonlySet<string> = new Set(['invite', 'new', 'signin'
 const MAX_HANDLE_TRIES = 20;
 const CHALLENGE_SIGN_IN = 'sign-in';
 const CHALLENGE_INVITE = 'invite';
+const CHALLENGE_GOOGLE = 'google';
 const INVITE_KINDS: ReadonlySet<string> = new Set<InviteKind>(['add-device', 'correspond']);
 /** Control characters have no place in a name shown on every envelope. */
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
@@ -122,6 +132,8 @@ export interface LettersEnv extends PatternSenseEnv, LettersBackupEnv {
   readonly LETTERS_WRITES?: LettersLimiter;
   readonly LETTERS_OPEN_INVITES?: string;
   readonly OWNER_LOGIN?: string;
+  /** The site's Google sign-in client id (public); empty or unset turns Google sign-in off. */
+  readonly GOOGLE_CLIENT_ID?: string;
 }
 
 export interface LettersDeps {
@@ -252,7 +264,10 @@ async function freeHandleFor(db: D1Database, login: string): Promise<string | nu
   return null;
 }
 
-/** GitHub token in, letters session out. A new GitHub account is made for the owner, or anyone once invites are open. */
+/**
+ * GitHub token in, letters session out, for the owner's GitHub login only: everyone else opens
+ * their letters with a passkey or Google. The owner's account is made on first sign-in.
+ */
 async function handleGithubSession(call: Call): Promise<Response> {
   const refusal = await limit(call, call.env.LETTERS_AUTH);
   if (refusal !== null) return refusal;
@@ -262,22 +277,91 @@ async function handleGithubSession(call: Call): Promise<Response> {
   if (user.kind === 'bad-token') return failure(HTTP_UNAUTHORIZED, 'bad-token', call.cors);
   if (user.kind === 'error') return failure(502, 'github-error', call.cors);
 
+  const owner = call.env.OWNER_LOGIN?.toLowerCase();
+  if (owner === undefined || owner === '' || user.login.toLowerCase() !== owner) return failure(HTTP_FORBIDDEN, 'no-account', call.cors);
   let account = await accountByGithub(call.db, user.login);
   if (account === null) {
-    const mayCreate =
-      user.login.toLowerCase() === call.env.OWNER_LOGIN?.toLowerCase() || call.env.LETTERS_OPEN_INVITES === 'true';
-    if (!mayCreate) return failure(HTTP_FORBIDDEN, 'no-account', call.cors);
     const handle = await freeHandleFor(call.db, user.login);
     if (handle === null) return failure(HTTP_CONFLICT, 'handle-taken', call.cors);
-    account = { id: crypto.randomUUID(), handle, display_name: user.login, github_login: user.login, ink: null };
+    account = { id: crypto.randomUUID(), handle, display_name: user.login, github_login: user.login, google_sub: null, ink: null };
     await insertAccountStatement(call.db, account, call.nowIso).run();
   }
   return json(await issueSession(call, account), call.cors);
 }
 
 async function handleMe(call: Signed): Promise<Response> {
-  const response: LettersMeResponse = { me: personOf(call.me), canInvite: canInvite(call.env, call.me) };
+  const response: LettersMeResponse = {
+    me: personOf(call.me),
+    canInvite: canInvite(call.env, call.me),
+    google: call.me.google_sub !== null,
+  };
   return json(response, call.cors);
+}
+
+// ---- Google sign-in ----
+
+function googleClientId(env: LettersEnv): string {
+  return env.GOOGLE_CLIENT_ID?.trim() ?? '';
+}
+
+/** A nonce for one Google sign-in: the page puts it into the ID token Google signs, and it is good once. */
+async function handleGoogleOptions(call: Call): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_AUTH);
+  if (refusal !== null) return refusal;
+  if (googleClientId(call.env) === '') return failure(HTTP_UNAVAILABLE, 'google-off', call.cors);
+  const nonce = randomHex(TOKEN_BYTES / 2);
+  const response: GoogleOptionsResponse = {
+    challengeId: await newChallenge(call, nonce, CHALLENGE_GOOGLE, null, GOOGLE_CHALLENGE_MINUTES),
+    nonce,
+  };
+  return json(response, call.cors);
+}
+
+/** Google's id for the person a `{ challengeId, credential }` names, using up the challenge; null unless the token checks out. */
+async function googleSubOf(call: Call, value: unknown): Promise<string | null> {
+  const clientId = googleClientId(call.env);
+  if (clientId === '' || !isRecord(value)) return null;
+  const { challengeId, credential } = value;
+  if (typeof challengeId !== 'string' || typeof credential !== 'string') return null;
+  const challenge = await takeChallenge(call.db, challengeId, CHALLENGE_GOOGLE, call.nowIso);
+  if (challenge === null) return null;
+  return googleSubject(credential, {
+    clientId,
+    nonce: challenge.challenge,
+    nowMs: Date.parse(call.nowIso),
+    fetchImpl: call.deps.fetchImpl,
+  });
+}
+
+/** Signs in with Google, into the account that uses that Google account. Google never makes an account here. */
+async function handleGoogleSession(call: Call): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_AUTH);
+  if (refusal !== null) return refusal;
+  const sub = await googleSubOf(call, await parseJson(call.request));
+  if (sub === null) return failure(HTTP_UNAUTHORIZED, 'google-rejected', call.cors);
+  const account = await accountByGoogle(call.db, sub);
+  if (account === null) return failure(HTTP_FORBIDDEN, 'no-account', call.cors);
+  return json(await issueSession(call, account), call.cors);
+}
+
+/** Adds Google to the signed-in account, which proves the person holds both. */
+async function handleSetGoogle(call: Signed): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_AUTH);
+  if (refusal !== null) return refusal;
+  const sub = await googleSubOf(call, await parseJson(call.request));
+  if (sub === null) return failure(HTTP_UNAUTHORIZED, 'google-rejected', call.cors);
+  if (!(await setAccountGoogle(call.db, call.me.id, sub))) return failure(HTTP_CONFLICT, 'google-taken', call.cors);
+  return handleMe({ ...call, me: { ...call.me, google_sub: sub } });
+}
+
+/** Takes Google off the account, as long as a passkey (or the owner's GitHub) still opens it. */
+async function handleRemoveGoogle(call: Signed): Promise<Response> {
+  const refusal = await limit(call, call.env.LETTERS_WRITES);
+  if (refusal !== null) return refusal;
+  const hasAnotherWay = call.me.github_login !== null || (await passkeysOf(call.db, call.me.id)).length > 0;
+  if (!hasAnotherWay) return failure(HTTP_CONFLICT, 'last-way-in', call.cors);
+  await setAccountGoogle(call.db, call.me.id, null);
+  return handleMe({ ...call, me: { ...call.me, google_sub: null } });
 }
 
 /** `{ ink }` sets the pen the caller writes in from now on (null: back to the one picked for them). */
@@ -300,7 +384,13 @@ async function handleSignOut(call: Signed): Promise<Response> {
 
 // ---- passkey sign-in ----
 
-async function newChallenge(call: Call, challenge: string, purpose: string, subject: string | null): Promise<string> {
+async function newChallenge(
+  call: Call,
+  challenge: string,
+  purpose: string,
+  subject: string | null,
+  minutes = CHALLENGE_MINUTES,
+): Promise<string> {
   await deleteExpiredChallenges(call.db, call.nowIso);
   const id = randomHex(TOKEN_BYTES / 2);
   await insertChallenge(call.db, {
@@ -308,7 +398,7 @@ async function newChallenge(call: Call, challenge: string, purpose: string, subj
     challenge,
     purpose,
     subject,
-    expires_at: isoAfter(call.nowIso, CHALLENGE_MINUTES * MS_PER_MINUTE),
+    expires_at: isoAfter(call.nowIso, minutes * MS_PER_MINUTE),
   });
   return id;
 }
@@ -477,7 +567,10 @@ async function inviteAccount(
   if (invite.kind !== 'correspond' || profile === null) return null;
   // The id is derived from the invite so the options and the redeem agree on it without storing a row.
   const id = (await sha256Hex(`account:${invite.token_hash}`)).slice(0, 32);
-  return { account: { id, handle: profile.handle, display_name: profile.displayName, github_login: null, ink: null }, isNew: true };
+  return {
+    account: { id, handle: profile.handle, display_name: profile.displayName, github_login: null, google_sub: null, ink: null },
+    isNew: true,
+  };
 }
 
 /**
@@ -583,12 +676,60 @@ async function redeemWithPasskey(call: Call, opened: OpenedInvite, answer: Cerem
   return json(response, call.cors);
 }
 
+/**
+ * A `correspond` invite opened with Google. A Google account that already opens letters accepts as
+ * that account, so Google never makes anyone a second account; otherwise a new account is made under
+ * the name and handle chosen, opened with Google from then on.
+ */
+async function redeemWithGoogle(call: Call, opened: OpenedInvite, body: Record<string, unknown>): Promise<Response> {
+  const { invite, from } = opened;
+  if (invite.kind !== 'correspond') return failure(HTTP_BAD_REQUEST, 'invalid-request', call.cors);
+  const sub = await googleSubOf(call, body['google']);
+  if (sub === null) return failure(HTTP_UNAUTHORIZED, 'google-rejected', call.cors);
+
+  const existing = await accountByGoogle(call.db, sub);
+  if (existing !== null) {
+    if (existing.id === from.id) return failure(HTTP_CONFLICT, 'own-invite', call.cors);
+    if (!(await claimInvite(call.db, invite.token_hash, call.nowIso))) return notFound(call.cors);
+    if ((await pairWith(call.db, existing.id, from.handle)) === null) {
+      await insertPairStatement(call.db, crypto.randomUUID(), existing.id, from.id, call.nowIso).run();
+    }
+    const response: InviteRedeemResponse = { session: await issueSession(call, existing), with: personOf(from) };
+    return json(response, call.cors);
+  }
+
+  const profile = parseProfile(body);
+  if (profile === null) return failure(HTTP_BAD_REQUEST, 'invalid-profile', call.cors);
+  if ((await accountByHandle(call.db, profile.handle)) !== null) return failure(HTTP_CONFLICT, 'handle-taken', call.cors);
+  if (!(await claimInvite(call.db, invite.token_hash, call.nowIso))) return notFound(call.cors);
+  const account: AccountRow = {
+    id: crypto.randomUUID(),
+    handle: profile.handle,
+    display_name: profile.displayName,
+    github_login: null,
+    google_sub: sub,
+    ink: null,
+  };
+  try {
+    await call.db.batch([
+      insertAccountStatement(call.db, account, call.nowIso),
+      insertPairStatement(call.db, crypto.randomUUID(), account.id, from.id, call.nowIso),
+    ]);
+  } catch {
+    await releaseInvite(call.db, invite.token_hash);
+    return failure(HTTP_CONFLICT, 'redeem-failed', call.cors);
+  }
+  const response: InviteRedeemResponse = { session: await issueSession(call, account), with: personOf(from) };
+  return json(response, call.cors);
+}
+
 async function handleInviteRedeem(call: Call, token: string): Promise<Response> {
   const refusal = await limit(call, call.env.LETTERS_AUTH);
   if (refusal !== null) return refusal;
   const opened = await openedInvite(call, token);
   if (opened === null) return notFound(call.cors);
   const body = await parseJson(call.request);
+  if (isRecord(body) && 'google' in body) return redeemWithGoogle(call, opened, body);
   // Signed in, a `correspond` invite is accepted with no ceremony; signed out, it carries a new passkey.
   if (opened.invite.kind === 'correspond' && !(isRecord(body) && 'challengeId' in body)) return redeemCorrespond(call, opened);
   const answer = parseCeremonyAnswer(body);
@@ -864,6 +1005,9 @@ const ROUTES: readonly Route[] = [
   { pattern: /^session\/github$/, methods: { POST: handleGithubSession } },
   { pattern: /^session\/signout$/, methods: { POST: signed(handleSignOut) } },
   { pattern: /^me$/, methods: { GET: signed(handleMe), PUT: signed(handleSetInk) } },
+  { pattern: /^me\/google$/, methods: { PUT: signed(handleSetGoogle), DELETE: signed(handleRemoveGoogle) } },
+  { pattern: /^google\/options$/, methods: { POST: handleGoogleOptions } },
+  { pattern: /^session\/google$/, methods: { POST: handleGoogleSession } },
   { pattern: /^passkey\/options$/, methods: { POST: handlePasskeyOptions } },
   { pattern: /^passkey\/verify$/, methods: { POST: handlePasskeyVerify } },
   { pattern: /^invites$/, methods: { POST: signed(handleCreateInvite) } },

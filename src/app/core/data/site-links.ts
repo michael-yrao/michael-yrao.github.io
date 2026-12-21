@@ -43,6 +43,11 @@ export const GITHUB_APP = {
   appSlug: 'progressive-overflow',
 };
 
+/** The letters' "Sign in with Google" client id (public, not a secret), from the Google Cloud console. It must match
+ *  `GOOGLE_CLIENT_ID` in worker/wrangler.toml; while it is empty, the letters show no Google button. See
+ *  worker/README.md "Letters". */
+export const GOOGLE_CLIENT_ID = '';
+
 /** The Tech Events feed, served by the Worker at `WORKER_API_URL`. */
 export const EVENTS_API_URL = WORKER_API_URL;
 

@@ -6,6 +6,8 @@ export interface AccountRow {
   readonly handle: string;
   readonly display_name: string;
   readonly github_login: string | null;
+  /** Google's permanent id for the person, when they open their letters with Google. */
+  readonly google_sub: string | null;
   readonly ink: string | null;
 }
 
@@ -68,7 +70,7 @@ export interface InviteRow {
   readonly used_at: string | null;
 }
 
-const ACCOUNT_COLUMNS = 'id, handle, display_name, github_login, ink';
+const ACCOUNT_COLUMNS = 'id, handle, display_name, github_login, google_sub, ink';
 
 /** The two ids of a pair in the order the `account_a < account_b` check wants. */
 export function orderedPair(one: string, other: string): readonly [string, string] {
@@ -82,6 +84,20 @@ export function accountByGithub(db: D1Database, login: string): Promise<AccountR
     .prepare(`SELECT ${ACCOUNT_COLUMNS} FROM accounts WHERE lower(github_login) = lower(?)`)
     .bind(login)
     .first<AccountRow>();
+}
+
+export function accountByGoogle(db: D1Database, sub: string): Promise<AccountRow | null> {
+  return db.prepare(`SELECT ${ACCOUNT_COLUMNS} FROM accounts WHERE google_sub = ?`).bind(sub).first<AccountRow>();
+}
+
+/** Adds Google to an account, or (null) takes it off. False when another account already uses that Google account. */
+export async function setAccountGoogle(db: D1Database, accountId: string, sub: string | null): Promise<boolean> {
+  try {
+    await db.prepare('UPDATE accounts SET google_sub = ? WHERE id = ?').bind(sub, accountId).run();
+    return true;
+  } catch {
+    return false; // the UNIQUE index: that Google account opens someone else's letters
+  }
 }
 
 export function accountByHandle(db: D1Database, handle: string): Promise<AccountRow | null> {
@@ -98,8 +114,8 @@ export function insertAccountStatement(
   createdAt: string,
 ): D1PreparedStatement {
   return db
-    .prepare('INSERT INTO accounts (id, handle, display_name, github_login, created_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(account.id, account.handle, account.display_name, account.github_login, createdAt);
+    .prepare('INSERT INTO accounts (id, handle, display_name, github_login, google_sub, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(account.id, account.handle, account.display_name, account.github_login, account.google_sub, createdAt);
 }
 
 /** The pen the account writes in from now on; letters already sent keep theirs. */

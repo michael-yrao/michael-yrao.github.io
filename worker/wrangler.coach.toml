@@ -28,6 +28,9 @@ DIARY_BACKUP_REPO = "michael-yrao/diary-backup"
 # account may send invites ("true") or only OWNER_LOGIN's ("false"). See worker/README.md "Letters".
 LETTERS_BACKUP_REPO = "michael-yrao/letters-backup"
 LETTERS_OPEN_INVITES = "false"
+# The site's Google sign-in client id (public, not a secret): empty turns Google sign-in off. It must
+# match GOOGLE_CLIENT_ID in src/app/core/data/site-links.ts. See worker/README.md "Letters".
+GOOGLE_CLIENT_ID = ""
 COACH_GIT_NAME = "michael-yrao"
 COACH_GIT_EMAIL = "yao.michael.rao@gmail.com"
 COACH_TZ = "America/New_York"

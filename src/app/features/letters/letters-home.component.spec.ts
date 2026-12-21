@@ -1,4 +1,4 @@
-import { signal } from '@angular/core';
+import { Provider, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { vi } from 'vitest';
@@ -6,7 +6,9 @@ import { vi } from 'vitest';
 import { AuthService } from '../../core/auth/auth.service';
 import { CorrespondencesResponse } from './letters-contract';
 import { LETTERS_SESSION_KEY } from './letters-session.service';
-import { LettersHomeComponent, stackOf, waitingLine } from './letters-home.component';
+import { fakeGoogle } from './testing/fake-google';
+import { GOOGLE_CLIENT, GoogleIdentityLoader } from './letter-google-button.component';
+import { LettersHomeComponent, MESSAGE_GOOGLE_NO_ACCOUNT, stackOf, waitingLine } from './letters-home.component';
 import { handleFromName } from './letters-view';
 
 const LIST: CorrespondencesResponse = {
@@ -48,11 +50,12 @@ function worker(overrides: Record<string, Answer> = {}) {
   });
 }
 
-async function setup(): Promise<ComponentFixture<LettersHomeComponent>> {
+async function setup(extra: Provider[] = []): Promise<ComponentFixture<LettersHomeComponent>> {
   TestBed.configureTestingModule({
     providers: [
       { provide: AuthService, useValue: { isSignedIn: signal(false), getToken: async () => null, signIn: vi.fn() } },
       provideRouter([]),
+      ...extra,
     ],
   });
   const fixture = TestBed.createComponent(LettersHomeComponent);
@@ -63,6 +66,14 @@ async function setup(): Promise<ComponentFixture<LettersHomeComponent>> {
   return fixture;
 }
 
+async function settle(fixture: ComponentFixture<LettersHomeComponent>): Promise<void> {
+  for (let turn = 0; turn < 3; turn++) {
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve));
+    fixture.detectChanges();
+  }
+}
+
 function text(fixture: ComponentFixture<LettersHomeComponent>): string {
   return (fixture.nativeElement as HTMLElement).textContent ?? '';
 }
@@ -71,11 +82,39 @@ describe('LettersHomeComponent', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.unstubAllGlobals());
 
-  it('offers passkey and GitHub sign-in when signed out', async () => {
+  it('offers a passkey when signed out, and no GitHub: that is the owner\'s, through the site', async () => {
     vi.stubGlobal('fetch', vi.fn());
     const fixture = await setup();
     expect(text(fixture)).toContain('Open with your passkey');
-    expect(text(fixture)).toContain('sign in with GitHub');
+    expect(text(fixture)).not.toContain('GitHub');
+  });
+
+  it('signs in with Google when a client id is set, and says so when that Google account opens no letters', async () => {
+    const fake = fakeGoogle();
+    let known = false;
+    vi.stubGlobal(
+      'fetch',
+      worker({
+        'POST google/options': () => reply({ challengeId: 'c1', nonce: 'n1' }),
+        'POST session/google': () =>
+          known ? reply({ token: 't2', expiresAt: '2999-01-01T00:00:00Z', me: MICHAEL, canInvite: true }) : reply({ error: 'no-account' }, 403),
+        'GET me': () => reply({ me: MICHAEL, canInvite: true, google: true }),
+      }),
+    );
+    const fixture = await setup([
+      { provide: GOOGLE_CLIENT, useValue: 'client-1' },
+      { provide: GoogleIdentityLoader, useValue: { load: async () => fake.google } },
+    ]);
+    expect(text(fixture)).toContain('Continue with Google');
+    fake.press('token-a');
+    await settle(fixture);
+    expect(text(fixture)).toContain(MESSAGE_GOOGLE_NO_ACCOUNT);
+    known = true;
+    fake.press('token-b');
+    await settle(fixture);
+    expect(JSON.parse(localStorage.getItem(LETTERS_SESSION_KEY) ?? '{}').token).toBe('t2');
+    // Signed in, the desk says Google opens these letters, with a way to stop.
+    expect(text(fixture)).toContain('Google opens your letters too.');
   });
 
   it('shows an envelope for each person I write to, sealed while letters wait, and makes an invite link', async () => {
