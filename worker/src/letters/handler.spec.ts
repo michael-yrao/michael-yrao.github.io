@@ -644,6 +644,15 @@ describe('letters: Google sign-in', () => {
     expect((await state.call('GET', 'with/michael', { as: session.token })).status).toBe(200);
   });
 
+  it('says an account opens with Google only when it does', async () => {
+    const { state, google } = await googleSetup();
+    await signIn(state, BOB);
+    const read = async () => ((await (await state.call('GET', 'me', { as: BOB })).json()) as LettersMeResponse).google;
+    expect(await read()).toBe(false);
+    await state.call('PUT', 'me/google', { as: BOB, body: await credential(state, google, 'google-bob') });
+    expect(await read()).toBe(true);
+  });
+
   it('never makes an account from a Google sign-in alone', async () => {
     const { state, google } = await googleSetup();
     const response = await state.call('POST', 'session/google', { body: await credential(state, google, 'google-nobody') });

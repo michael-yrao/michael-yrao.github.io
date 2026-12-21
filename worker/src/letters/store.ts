@@ -142,7 +142,7 @@ export async function insertSession(
 export function sessionAccount(db: D1Database, tokenHash: string, nowIso: string): Promise<AccountRow | null> {
   return db
     .prepare(
-      `SELECT a.id, a.handle, a.display_name, a.github_login, a.ink FROM sessions s
+      `SELECT a.id, a.handle, a.display_name, a.github_login, a.google_sub, a.ink FROM sessions s
        JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ? AND s.expires_at > ?`,
     )
     .bind(tokenHash, nowIso)
