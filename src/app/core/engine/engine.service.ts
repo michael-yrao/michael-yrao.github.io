@@ -1,5 +1,5 @@
 import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
-import { Injectable, InjectionToken, inject } from '@angular/core';
+import { Injectable, InjectionToken, inject, signal } from '@angular/core';
 import { Observable, firstValueFrom, map, of, tap } from 'rxjs';
 
 import { AuthService } from '../auth/auth.service';
@@ -32,6 +32,7 @@ const HTTP_CONFLICT = 409;
 const BUST_PARAM = '_';
 const REFUSED_CODE = 'integration-refused';
 const NO_CONFIG_CODE = 'no-config';
+const NOT_DRAFT_CODE = 'not-draft';
 
 interface CachedStatus {
   readonly at: number;
@@ -49,9 +50,18 @@ function statusOfRead(read: GithubRead<unknown>): { readonly status: EngineStatu
   return { status: ENGINE_STATUS_UNKNOWN, isCacheable: false };
 }
 
+function errorCodeOf(err: HttpErrorResponse): unknown {
+  return (err.error as { error?: unknown } | null)?.error;
+}
+
+/** The Worker's answer for a week whose draft marker is already gone: the approval the click asks for already holds. */
+function isAlreadyApproved(err: unknown): boolean {
+  return err instanceof HttpErrorResponse && err.status === HTTP_CONFLICT && errorCodeOf(err) === NOT_DRAFT_CODE;
+}
+
 function buildFailure(err: unknown): BuildResult {
   if (!(err instanceof HttpErrorResponse)) return 'failed';
-  const code = (err.error as { error?: unknown } | null)?.error;
+  const code = errorCodeOf(err);
   if (err.status === HTTP_FORBIDDEN && code === REFUSED_CODE) return 'refused';
   if (err.status === HTTP_CONFLICT && code === NO_CONFIG_CODE) return 'no-config';
   return 'failed';
@@ -64,6 +74,14 @@ export class EngineService {
   private readonly auth = inject(AuthService);
   private readonly read = inject(GithubReadService);
   private cache: ReadonlyMap<string, CachedStatus> = new Map();
+  // `slug@weekOf` of every week approved this session. It outlives the board (a tab switch rebuilds it) and
+  // overrides the summary's `isDraft`, which stays stale until cse-progress regenerates after the approve commit.
+  private readonly approvedWeeks = signal<ReadonlySet<string>>(new Set());
+
+  /** True once this session approved the week starting `weekOf` in `ref`'s repo. */
+  isWeekApproved(ref: RepoRef, weekOf: string): boolean {
+    return this.approvedWeeks().has(`${slugOf(ref)}@${weekOf}`);
+  }
 
   /** The newest run's status; a read inside the TTL is served from memory unless `bust`. */
   status$(ref: RepoRef, bust = false): Observable<EngineStatus> {
@@ -110,7 +128,8 @@ export class EngineService {
     }
   }
 
-  /** Asks the Worker to remove the draft marker from the week starting `weekOf`; true on success. */
+  /** Asks the Worker to remove the draft marker from the week starting `weekOf`; true once the week is approved,
+   *  including when it already was (a second click on a board still showing the stale draft). */
   async approveWeek(ref: RepoRef, weekOf: string): Promise<boolean> {
     const token = await this.auth.getToken();
     if (token === null) return false;
@@ -123,10 +142,11 @@ export class EngineService {
           { headers },
         ),
       );
-      return true;
-    } catch {
-      return false;
+    } catch (err) {
+      if (!isAlreadyApproved(err)) return false;
     }
+    this.approvedWeeks.update((weeks) => new Set(weeks).add(`${slugOf(ref)}@${weekOf}`));
+    return true;
   }
 
   /** Asks the Worker to update (or, on a dry run, to plan updating) the repo's engine files; null on any failure. */

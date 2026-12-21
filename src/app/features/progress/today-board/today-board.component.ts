@@ -254,16 +254,17 @@ export class TodayBoardComponent {
 
   private readonly engine = inject(EngineService);
   private readonly progress = inject(ProgressService);
-  private readonly approvedWeeks = signal<ReadonlySet<string>>(new Set());
   protected readonly isApproving = signal(false);
 
-  /** The approve check: own repo, displayed week is an unapproved draft. */
-  protected readonly isApprovable = computed(
-    () =>
+  /** The approve check: own repo, displayed week is a draft this session has not approved. */
+  protected readonly isApprovable = computed(() => {
+    const ref = this.repoRef();
+    return (
       this.isOwnRepo() &&
       this.weekNav.displayedSchedule().isDraft === true &&
-      !this.approvedWeeks().has(this.displayedWeekOf()),
-  );
+      !(ref !== null && this.engine.isWeekApproved(ref, this.displayedWeekOf()))
+    );
+  });
 
   /** The saved-attempt listing could not be read, so "nothing saved today" is unknown. */
   protected readonly isPendingFailed = computed(() => this.progress.pendingStatus() === 'failed');
@@ -286,9 +287,7 @@ export class TodayBoardComponent {
     this.isApproving.set(true);
     const isApproved = await this.engine.approveWeek(ref, weekOf);
     this.isApproving.set(false);
-    if (!isApproved) return;
-    this.approvedWeeks.update((weeks) => new Set(weeks).add(weekOf));
-    this.progress.refresh();
+    if (isApproved) this.progress.refresh();
   }
 
   protected runToday(): void {

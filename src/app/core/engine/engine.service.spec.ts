@@ -84,3 +84,46 @@ describe('EngineService.buildNextWeek', () => {
     expect(await pending).toBe(expected);
   });
 });
+
+describe('EngineService.approveWeek', () => {
+  const WEEK = '2026-12-21';
+
+  function setupApprove() {
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: AuthService, useValue: { getToken: async () => 'token' } },
+      ],
+    });
+    return { http: TestBed.inject(HttpTestingController), service: TestBed.inject(EngineService) };
+  }
+
+  // The bug: a second click on a board still showing the stale draft got 409 not-draft, read as a failure,
+  // and the check never went away.
+  it.each<{ name: string; status: number; body: object; expected: boolean }>([
+    { name: 'a 200 approves', status: 200, body: { status: 'approved' }, expected: true },
+    { name: 'a 409 not-draft (already approved) approves', status: CONFLICT, body: { error: 'not-draft' }, expected: true },
+    { name: 'any other 409 fails', status: CONFLICT, body: { error: 'not-installed' }, expected: false },
+    { name: 'a server error fails', status: SERVER_ERROR, body: { error: 'github-error' }, expected: false },
+  ])('$name, and marks the week only when it approves', async ({ status, body, expected }) => {
+    const { http, service } = setupApprove();
+    const pending = service.approveWeek(REF, WEEK);
+    const req = await vi.waitFor(() => http.expectOne((r) => r.url.endsWith('engine/approve-week')));
+    req.flush(body, { status, statusText: 'answer' });
+
+    expect(await pending).toBe(expected);
+    expect(service.isWeekApproved(REF, WEEK)).toBe(expected);
+  });
+
+  it('the record is per repo and per week, case-insensitive on the slug', async () => {
+    const { http, service } = setupApprove();
+    const pending = service.approveWeek(REF, WEEK);
+    (await vi.waitFor(() => http.expectOne((r) => r.url.endsWith('engine/approve-week')))).flush({});
+    await pending;
+
+    expect(service.isWeekApproved({ ...REF, owner: 'ADA' }, WEEK)).toBe(true);
+    expect(service.isWeekApproved(REF, '2026-12-28')).toBe(false);
+    expect(service.isWeekApproved({ ...REF, repo: 'other' }, WEEK)).toBe(false);
+  });
+});

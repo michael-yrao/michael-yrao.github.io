@@ -1858,14 +1858,21 @@ describe('TodayBoardComponent engine menu', () => {
 describe('TodayBoardComponent approve control', () => {
   function createApprovable(isDraft: boolean, isOwnRepo: boolean, approveWeek = async () => true) {
     const refresh = vi.fn();
-    const approve = vi.fn(approveWeek);
+    // Stands in for EngineService's session-wide record: a successful approve marks the week.
+    const approved = signal<ReadonlySet<string>>(new Set());
+    const approve = vi.fn(async (_ref: unknown, weekOf: string) => {
+      const isApproved = await approveWeek();
+      if (isApproved) approved.update((weeks) => new Set(weeks).add(weekOf));
+      return isApproved;
+    });
+    const isWeekApproved = (_ref: unknown, weekOf: string): boolean => approved().has(weekOf);
     TestBed.configureTestingModule({
       imports: [TodayBoardComponent],
       providers: [
         provideRouter([]),
         {
           provide: EngineService,
-          useValue: { status$: () => of(NO_ENGINE_RUN), versions: async () => null, approveWeek: approve },
+          useValue: { status$: () => of(NO_ENGINE_RUN), versions: async () => null, approveWeek: approve, isWeekApproved },
         },
         {
           provide: ProgressService,
@@ -1900,6 +1907,32 @@ describe('TodayBoardComponent approve control', () => {
     expect(approve).toHaveBeenCalledTimes(1);
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(button()).toBeNull();
+  });
+
+  // The bug: the approval lived on the board, so a tab switch rebuilt it over the still-draft summary
+  // (cse-progress regenerates after the approve commit) and the check came back.
+  it('a board rebuilt after the approve, over the same stale draft, keeps the control hidden', async () => {
+    const { fixture, button } = createApprovable(true, true);
+    button()?.click();
+    await fixture.whenStable();
+    fixture.destroy();
+
+    const rebuilt = TestBed.createComponent(TodayBoardComponent);
+    rebuilt.componentRef.setInput('schedule', makeSchedule({ isDraft: true }));
+    rebuilt.componentRef.setInput('isOwnRepo', true);
+    rebuilt.componentRef.setInput('repoRef', { owner: 'alice', repo: 'cse-progress', branch: 'main' });
+    rebuilt.detectChanges();
+
+    expect(rebuilt.nativeElement.querySelector('button[aria-label="Approve this week"]')).toBeNull();
+  });
+
+  it('a failed approve keeps the control', async () => {
+    const { fixture, button, refresh } = createApprovable(true, true, async () => false);
+    button()?.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(button()).not.toBeNull();
   });
 });
 
