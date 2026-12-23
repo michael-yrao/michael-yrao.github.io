@@ -21,5 +21,10 @@ The user's standing direction (2026-10-22): minimal and simplistic, in every rep
 
 - A binary action is one control whose mark shows its state: one icon that flips, never a pair of buttons.
 - Controls are icons; their words live in `aria-label` / `title`.
+- A word a request, brief or plan gives a control ("an 'Another' link", "a Done button") is that
+  control's `aria-label` / `title`, not text on screen. Plan it as an icon, and show the word only
+  when the user says the word itself is to be seen. (The user has had to correct this more than once.)
+- A control's words suggest, never instruct: "Another suggestion", not "Another question". The same holds
+  for a hover. Leave the commands to the person.
 - No layer repeats its parent: a group with one child shows the child, and a header, legend or chip that restates what its position or column already says is removed.
 - Before adding a mark, a control or a card, look for one to remove.

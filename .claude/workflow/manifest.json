@@ -56,7 +56,7 @@
     "source": "~/.claude/rules/git-workflow.md"
   },
   ".claude/workflow/rules/interface-design.md": {
-    "sha256": "d627ad4909a7f5247bd7c1204146c8f7eeb857e2a100e7ef43840b45b25e0beb",
+    "sha256": "3e62588f81694d310ec298df3d3501d311d46cd4b77f36afaf0d4f8956a590e5",
     "source": "~/.claude/rules/interface-design.md"
   },
   ".claude/workflow/rules/testing.md": {
