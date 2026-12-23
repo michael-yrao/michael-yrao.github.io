@@ -1,15 +1,61 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ScheduleDay, ScheduleItem } from '../models/progress.model';
-import { buildQueue, nextUndone, readSession } from './today-queue';
+import { buildQueue, isMissedItem, missedThisWeek, nextUndone, readSession } from './today-queue';
 
 function item(overrides: Partial<ScheduleItem>): ScheduleItem {
   return { lcNumber: 1, title: 't', technique: 'x', startComfort: null, difficulty: null, done: false, ...overrides } as ScheduleItem;
 }
 
-function day(items: ScheduleItem[]): ScheduleDay {
-  return { date: '2026-10-24', weekday: 'Sat', label: null, units: 1, items } as ScheduleDay;
+function day(items: ScheduleItem[], date = '2026-10-24'): ScheduleDay {
+  return { date, weekday: 'Sat', label: null, units: 1, items } as ScheduleDay;
 }
+
+describe('isMissedItem', () => {
+  const today = '2026-10-10';
+  const past = '2026-10-09';
+  it.each([
+    { name: 'past day, not done, no deferredTo', date: past, done: false, deferredTo: undefined, expected: true },
+    { name: 'today, not done', date: today, done: false, deferredTo: undefined, expected: false },
+    { name: 'past day, done', date: past, done: true, deferredTo: undefined, expected: false },
+    { name: 'past day, deferredTo set', date: past, done: false, deferredTo: '2026-10-11', expected: false },
+  ])('$name', ({ date, done, deferredTo, expected }) => {
+    expect(isMissedItem(item({ done, deferredTo }), date, today)).toBe(expected);
+  });
+});
+
+describe('missedThisWeek', () => {
+  const today = '2026-10-21';
+  it.each<{ name: string; days: ScheduleDay[]; expected: [string, number][] }>([
+    {
+      name: 'returns two missed days oldest first',
+      days: [day([item({ lcNumber: 2 })], '2026-10-20'), day([item({ lcNumber: 1 })], '2026-10-19')],
+      expected: [['2026-10-19', 1], ['2026-10-20', 2]],
+    },
+    {
+      name: 'returns a number missed twice once, with the older date',
+      days: [day([item({ lcNumber: 1 })], '2026-10-20'), day([item({ lcNumber: 1 })], '2026-10-19')],
+      expected: [['2026-10-19', 1]],
+    },
+    {
+      name: 'leaves out a number also on today',
+      days: [day([item({ lcNumber: 1 })], '2026-10-19'), day([item({ lcNumber: 1, done: true })], today)],
+      expected: [],
+    },
+    {
+      name: 'leaves out done, deferred and later-day rows',
+      days: [
+        day([item({ lcNumber: 1, done: true }), item({ lcNumber: 2, deferredTo: '2026-10-22' })], '2026-10-19'),
+        day([item({ lcNumber: 3 })], '2026-10-22'),
+      ],
+      expected: [],
+    },
+    { name: 'leaves out a day before the week start', days: [day([item({ lcNumber: 1 })], '2026-10-18')], expected: [] },
+    { name: 'leaves out a complexity item', days: [day([item({ lcNumber: 1, kind: 'complexity' })], '2026-10-19')], expected: [] },
+  ])('$name', ({ days, expected }) => {
+    expect(missedThisWeek(days, today).map((m) => [m.date, m.item.lcNumber])).toEqual(expected);
+  });
+});
 
 describe('buildQueue', () => {
   const specs = new Set([1, 2, 3, 4, 5, 6]);
@@ -25,7 +71,22 @@ describe('buildQueue', () => {
     { name: 'keeps a done row and de-duplicates by first occurrence', day: day([item({ lcNumber: 3, done: true }), item({ lcNumber: 2 }), item({ lcNumber: 3 })]), expected: [3, 2] },
     { name: 'an undefined day is empty', day: undefined, expected: [] },
   ])('$name', ({ day: scheduleDay, expected }) => {
-    expect(buildQueue(scheduleDay, specs)).toEqual(expected);
+    expect(buildQueue(scheduleDay ? [scheduleDay] : undefined, '2026-10-24', specs)).toEqual(expected);
+  });
+
+  it.each<{ name: string; days: ScheduleDay[]; expected: number[] }>([
+    {
+      name: "puts today's items first, then the missed ones",
+      days: [day([item({ lcNumber: 1 })], '2026-10-22'), day([item({ lcNumber: 2 })])],
+      expected: [2, 1],
+    },
+    {
+      name: 'drops a missed number with no spec',
+      days: [day([item({ lcNumber: 99 })], '2026-10-22'), day([item({ lcNumber: 2 })])],
+      expected: [2],
+    },
+  ])('$name', ({ days, expected }) => {
+    expect(buildQueue(days, '2026-10-24', specs)).toEqual(expected);
   });
 });
 

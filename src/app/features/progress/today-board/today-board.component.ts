@@ -50,7 +50,6 @@ import {
   githubAriaLabel,
   groupComplexityItems,
   isGateRow,
-  isMissedItem,
   isMovedItem,
   movedAriaLabel,
   outcomeAriaLabel,
@@ -68,6 +67,7 @@ import {
 } from './board-rows';
 import { WeekNavigation } from './week-navigation';
 import { TodaySessionService } from '../../../core/today-session/today-session.service';
+import { MissedItem, isMissedItem, missedThisWeek } from '../../../core/today-session/today-queue';
 import { IconName } from '../../../shared/components/icon/icon-paths';
 
 interface RunControl {
@@ -241,6 +241,9 @@ export class TodayBoardComponent {
     () => this.days().find((d) => d.date === this.effectiveDate()) ?? null,
   );
 
+  /** Earlier days' undone rows, listed under today. Display only: never part of any count. */
+  private readonly todayMissed = computed(() => missedThisWeek(this.days(), this.todayISO()));
+
   private readonly todaySession = inject(TodaySessionService);
 
   /** The run-through control's one icon: play (not started), resume (in progress), check (all done). */
@@ -314,7 +317,9 @@ export class TodayBoardComponent {
     if (!this.isWeekBodyShown()) return false;
     const selected = this.selectedDay();
     const shown = this.expanded() ? this.days() : selected === null ? [] : [selected];
-    return shown.some((day) => day.items.some((item) => item.kind === 'placement'));
+    return shown.some((day) =>
+      [...day.items, ...this.missedRowsFor(day).map((m) => m.item)].some((item) => item.kind === 'placement'),
+    );
   });
 
   private readonly selectedDayCounts = computed(() => countRows(this.selectedDayRows()));
@@ -499,6 +504,11 @@ export class TodayBoardComponent {
   /** Rows for one day, used by both the collapsed (selected-day) and expanded (7-day) views. */
   rowsFor(day: ScheduleDay): BoardRow[] {
     return this.boardRowsByDate().get(day.date) ?? [];
+  }
+
+  /** The missed rows appended under `day`: only today's list has any. */
+  missedRowsFor(day: ScheduleDay): MissedItem[] {
+    return day.date === this.todayISO() ? this.todayMissed() : [];
   }
 
   /** Done/total/moved for one day — used by the expanded view's day headers. */

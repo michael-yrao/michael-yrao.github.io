@@ -3,7 +3,6 @@ import { WorkloadBand, workloadBand } from '../../../core/utils/workload-band';
 import {
   buildWorkloadBar,
   countRows,
-  isMissedItem,
   movedAriaLabel,
   statusIcon,
   walkthroughBadgeIcon,
@@ -100,25 +99,5 @@ describe('countRows', () => {
     };
     const rows = [plain, plain, plain, plain, { ...plain, pulledIn: true }, { ...plain, pulledIn: true }];
     expect(countRows(rows)).toEqual({ done: 6, total: 4, moved: 0 });
-  });
-});
-
-describe('isMissedItem', () => {
-  const PAST = '2026-10-09';
-  const cases = [
-    { name: 'past day, not done, no deferredTo', date: PAST, done: false, deferredTo: undefined, expected: true },
-    { name: 'today, not done', date: TODAY, done: false, deferredTo: undefined, expected: false },
-    { name: 'past day, done', date: PAST, done: true, deferredTo: undefined, expected: false },
-    { name: 'past day, deferredTo set', date: PAST, done: false, deferredTo: '2026-10-11', expected: false },
-  ];
-
-  cases.forEach(({ name, date, done, deferredTo, expected }) => {
-    it(name, () => {
-      const item: ScheduleItem = {
-        lcNumber: 1, title: 'A', technique: null, startComfort: null, difficulty: null,
-        done, deferredTo,
-      };
-      expect(isMissedItem(item, date, TODAY)).toBe(expected);
-    });
   });
 });

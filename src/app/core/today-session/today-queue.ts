@@ -1,4 +1,5 @@
 import type { ScheduleDay, ScheduleItem } from '../models/progress.model';
+import { currentWeekStart } from '../utils/local-date';
 
 /** The run-through kept across a page leave: which day, the frozen order, and where the learner is in it. */
 export interface TodaySession {
@@ -18,10 +19,49 @@ function isQueued(item: ScheduleItem, practiceNumbers: ReadonlySet<number>): ite
   return practiceNumbers.has(item.lcNumber);
 }
 
-/** The day's runnable problems in schedule order, first occurrence only. A done item stays in. */
-export function buildQueue(day: ScheduleDay | undefined, practiceNumbers: ReadonlySet<number>): number[] {
-  if (!day) return [];
-  const numbers = day.items.filter((item) => isQueued(item, practiceNumbers)).map((item) => item.lcNumber as number);
+/** A row left undone on a day that has already passed, with no `deferredTo` — it gets the same
+ *  red badge as a moved row but is not counted as moved. ISO dates compare lexicographically. */
+export function isMissedItem(item: ScheduleItem, date: string, todayISO: string): boolean {
+  return !item.done && !item.deferredTo && date < todayISO;
+}
+
+export interface MissedItem {
+  readonly date: string;
+  readonly item: ScheduleItem;
+}
+
+/** This week's missed rows from earlier days, oldest day first, one per lcNumber. A number already
+ *  on today's schedule (in any state) is left out. */
+export function missedThisWeek(days: readonly ScheduleDay[], todayISO: string): MissedItem[] {
+  const weekStart = currentWeekStart(todayISO);
+  const todayNumbers = new Set(days.filter((day) => day.date === todayISO).flatMap((day) => day.items.map((item) => item.lcNumber)));
+  const candidates = [...days]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .filter((day) => day.date >= weekStart && day.date < todayISO)
+    .flatMap((day) => day.items.map((item) => ({ date: day.date, item })))
+    .filter(
+      ({ date, item }) =>
+        isMissedItem(item, date, todayISO) &&
+        item.lcNumber != null &&
+        QUEUED_KINDS.has(item.kind ?? DEFAULT_KIND) &&
+        !todayNumbers.has(item.lcNumber),
+    );
+  return candidates.filter(({ item }, i) => candidates.findIndex((c) => c.item.lcNumber === item.lcNumber) === i);
+}
+
+/** Today's runnable problems in schedule order (a done item stays in), then this week's missed ones;
+ *  first occurrence only. */
+export function buildQueue(
+  days: readonly ScheduleDay[] | undefined,
+  todayISO: string,
+  practiceNumbers: ReadonlySet<number>,
+): number[] {
+  if (!days) return [];
+  const todayItems = days.find((day) => day.date === todayISO)?.items ?? [];
+  const missedItems = missedThisWeek(days, todayISO).map((missed) => missed.item);
+  const numbers = [...todayItems, ...missedItems]
+    .filter((item) => isQueued(item, practiceNumbers))
+    .map((item) => item.lcNumber as number);
   return Array.from(new Set(numbers));
 }
 

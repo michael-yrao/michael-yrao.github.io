@@ -162,6 +162,39 @@ describe('TodayBoardComponent', () => {
     expect(doneRows[0].textContent).toContain('Same Tree');
   });
 
+  it("lists an earlier day's undone row under today, without counting it", () => {
+    const schedule = makeSchedule();
+    const missedDay = {
+      date: currentWeekStart(FIXED_TODAY),
+      weekday: 'Monday',
+      label: null,
+      units: 1,
+      items: [{ lcNumber: 300, title: 'Missed Row', technique: 'Arrays', startComfort: null, difficulty: null, done: false }],
+    };
+    const fixture = createFixture({ ...schedule, days: [missedDay, ...schedule.days] });
+
+    const rows = Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('.today-board__row'));
+    const missed = rows.find((row) => row.textContent?.includes('#300'));
+    expect(missed?.classList.contains('today-board__row--missed')).toBe(true);
+    expect(iconName(missed?.querySelector('.today-board__status'))).toBe('redo');
+    expect(fixture.nativeElement.querySelector('.today-board__count')?.textContent).toContain('1 of 2 done');
+  });
+
+  it("shows the placement key when only a missed row carried onto today is a placement", () => {
+    const schedule = makeSchedule();
+    const missedDay = {
+      date: currentWeekStart(FIXED_TODAY),
+      weekday: 'Monday',
+      label: null,
+      units: 1,
+      items: [{ lcNumber: 300, title: 'Missed Row', technique: 'Arrays', startComfort: null, difficulty: null, done: false,
+        kind: 'placement' as const }],
+    };
+    const fixture = createFixture({ ...schedule, days: [missedDay, ...schedule.days] });
+
+    expect(fixture.nativeElement.querySelector('.today-board__held')).not.toBeNull();
+  });
+
   it.each([
     // 9001-9003 are unregistered, so the row takes the plain-span badge (no walkthrough route).
     { state: 'done', lcNumber: 9001, done: true, isPending: false, icon: 'check' },

@@ -87,7 +87,7 @@ export class TodaySessionService {
 
   readonly queue = computed<number[]>(() => {
     const stored = this.session();
-    return stored ? [...stored.order] : buildQueue(this.todayDay(), this.practiceNumbers());
+    return stored ? [...stored.order] : buildQueue(this.ownWeek()?.days, this.clock.today(), this.practiceNumbers());
   });
 
   readonly active = computed(() => this.session() !== null && this.queue().some((n) => !this.isDone(n)));
@@ -119,7 +119,7 @@ export class TodaySessionService {
 
   start(): void {
     this.cancelHandoff();
-    const order = buildQueue(this.todayDay(), this.practiceNumbers());
+    const order = buildQueue(this.ownWeek()?.days, this.clock.today(), this.practiceNumbers());
     const index = order.findIndex((n) => !this.isDone(n));
     if (index === -1) return;
     this.writeSession({ date: this.clock.today(), order, index, completed: order.filter((n) => this.isDone(n)) });
@@ -130,7 +130,7 @@ export class TodaySessionService {
   startAt(n: number): void {
     this.cancelHandoff();
     const stored = this.session();
-    const order = stored ? stored.order : buildQueue(this.todayDay(), this.practiceNumbers());
+    const order = stored ? stored.order : buildQueue(this.ownWeek()?.days, this.clock.today(), this.practiceNumbers());
     const index = order.indexOf(n);
     if (index === -1) return;
     const completed = stored ? stored.completed : order.filter((m) => this.isDone(m));

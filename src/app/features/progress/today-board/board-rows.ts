@@ -10,6 +10,7 @@ import { comfortName } from '../../../core/models/comfort';
 import { IconName } from '../../../shared/components/icon/icon-paths';
 import { addDaysISO, shortMonthDay, weekdayShort } from '../../../core/utils/local-date';
 import { WorkloadBand, workloadBand } from '../../../core/utils/workload-band';
+import { isMissedItem } from '../../../core/today-session/today-queue';
 
 export interface WorkloadBar {
   /** Planned units (`workload[].planned`, else `day.units`). */
@@ -89,12 +90,6 @@ export function isGateRow(row: BoardRow): row is ComplexityGateRow {
  *  from an unrelated round with no marker of its own). */
 export function isMovedItem(item: ScheduleItem): boolean {
   return !item.done && !!item.deferredTo;
-}
-
-/** A row left undone on a day that has already passed, with no `deferredTo` — it gets the same
- *  red badge as a moved row but is not counted as moved. ISO dates compare lexicographically. */
-export function isMissedItem(item: ScheduleItem, date: string, todayISO: string): boolean {
-  return !item.done && !item.deferredTo && date < todayISO;
 }
 
 /** `isMovedItem` lifted to a `BoardRow` — a gate row is never moved (`deferredTo` only ever

@@ -5,13 +5,13 @@
   <app-comfort-mark [comfort]="item.endComfort" [streak]="streakFromNote(item.endNote)" label="" />
 </ng-template>
 
-<ng-template #itemRowTpl let-item let-date="date">
+<ng-template #itemRowTpl let-item let-date="date" let-missedOn="missedOn">
   <li
     class="today-board__row"
     [class.today-board__row--done]="item.done"
     [class.today-board__row--pending]="isPendingItem(item, date)"
     [class.today-board__row--moved]="isMovedItem(item)"
-    [class.today-board__row--missed]="isMissedItem(item, date, todayISO())"
+    [class.today-board__row--missed]="isMissedItem(item, missedOn ?? date, todayISO())"
   >
     @if (walkthroughRoute(item); as route) {
       <a
@@ -20,7 +20,7 @@
         class="today-board__status today-board__status--link"
         title="Solution walkthrough"
         [attr.aria-label]="statusAriaLabel(item, date, isPendingItem(item, date))"
-        >@if (statusIcon(item, walkthroughBadgeIcon(item, isPendingItem(item, date)), date, todayISO()); as icon) {<app-icon [name]="icon" [size]="14" />} @else {{{ walkthroughGlyph }}}</a
+        >@if (statusIcon(item, walkthroughBadgeIcon(item, isPendingItem(item, date)), missedOn ?? date, todayISO()); as icon) {<app-icon [name]="icon" [size]="14" />} @else {{{ walkthroughGlyph }}}</a
       >
     } @else if (solutionUrl(item.file); as src) {
       <a
@@ -30,13 +30,13 @@
         [attr.aria-label]="githubAriaLabel(item, date, isPendingItem(item, date))"
         target="_blank"
         rel="noopener"
-        ><app-icon [name]="statusIcon(item, rowStateIcon(item, isPendingItem(item, date)), date, todayISO())!" [size]="14" /></a
+        ><app-icon [name]="statusIcon(item, rowStateIcon(item, isPendingItem(item, date)), missedOn ?? date, todayISO())!" [size]="14" /></a
       >
     } @else {
       <span
         class="today-board__status"
         [attr.aria-label]="plainAriaLabel(item, date, isPendingItem(item, date))"
-        ><app-icon [name]="statusIcon(item, rowStateIcon(item, isPendingItem(item, date)), date, todayISO())!" [size]="14" /></span
+        ><app-icon [name]="statusIcon(item, rowStateIcon(item, isPendingItem(item, date)), missedOn ?? date, todayISO())!" [size]="14" /></span
       >
     }
     @if (isUnratedItem(item, date)) {
@@ -162,13 +162,16 @@
 </ng-template>
 
 <ng-template #dayItemsTpl let-day>
-  @if (day.items.length) {
+  @if (day.items.length || missedRowsFor(day).length) {
     <ul class="today-board__list">
       @for (row of rowsFor(day); track rowKey(row)) {
         <ng-container
           [ngTemplateOutlet]="isGateRow(row) ? gateRowTpl : itemRowTpl"
           [ngTemplateOutletContext]="{ $implicit: row, date: day.date }"
         />
+      }
+      @for (m of missedRowsFor(day); track 'missed-' + rowKey(m.item)) {
+        <ng-container [ngTemplateOutlet]="itemRowTpl" [ngTemplateOutletContext]="{ $implicit: m.item, date: day.date, missedOn: m.date }" />
       }
     </ul>
   } @else {
