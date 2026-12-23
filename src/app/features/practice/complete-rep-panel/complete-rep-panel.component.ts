@@ -1,6 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 
 import type { RepFactName } from '../../../core/models/practice.model';
+import type { NextReviewDates } from '../../../core/practice/next-review-dates';
+import { shortMonthDay } from '../../../core/utils/local-date';
 import { AttemptComplexity, AttemptGraded, AttemptRating, RATING_OPTIONS } from '../../../core/practice/practice-attempt';
 import type { RatingProposal } from '../../../core/practice/propose-rating';
 import type { Grade } from '../../../core/services/practice-grade.service';
@@ -132,6 +134,8 @@ export class CompleteRepPanelComponent {
   readonly proposal = input<RatingProposal | null>(null);
   /** The Pro grader's answer; null on the free tier, where the reference alone grades. */
   readonly grade = input<GradeOutcome | null>(null);
+  /** The date each rating would bring the problem back; null shows no dates. */
+  readonly nextReviews = input<NextReviewDates | null>(null);
   readonly saved = output<CompletedRep>();
   readonly closed = output<void>();
   /** Check was pressed with these stated bounds. */
@@ -139,6 +143,7 @@ export class CompleteRepPanelComponent {
 
   protected readonly ratingOptions = RATING_OPTIONS;
   protected readonly whyMaxChars = WHY_MAX_CHARS;
+  protected readonly shortMonthDay = shortMonthDay;
 
   private readonly drafts = signal<Readonly<Record<BoundKey, BoundDraft>>>({ time: EMPTY_DRAFT, space: EMPTY_DRAFT });
   protected readonly isChecked = signal(false);

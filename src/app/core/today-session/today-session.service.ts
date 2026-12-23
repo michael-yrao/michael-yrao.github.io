@@ -4,6 +4,7 @@ import { Router } from '@angular/router';
 import { AuthService } from '../auth/auth.service';
 import { PracticeNumbers } from '../practice/practice-numbers';
 import { SessionClock } from '../clock/session-clock.service';
+import type { Schedule } from '../models/progress.model';
 import { PendingAttemptsService } from '../services/pending-attempts.service';
 import { PracticeService } from '../services/practice.service';
 import { ProgressService } from '../services/progress.service';
@@ -58,14 +59,16 @@ export class TodaySessionService {
     return slug ? `${STORAGE_KEY_PREFIX}${slug}` : null;
   });
 
-  /** Today's schedule day, only when the loaded summary is the viewer's own repo (the progress page can show another). */
-  private readonly todayDay = computed(() => {
+  /** The current week, only when the loaded summary is the viewer's own repo (the progress page can show another). */
+  readonly ownWeek = computed<Schedule | null>(() => {
     const slug = this.auth.resolveRepo(null);
     const ref = this.progress.repoRef();
-    if (!slug || !ref || `${ref.owner}/${ref.repo}` !== slug) return undefined;
+    if (!slug || !ref || `${ref.owner}/${ref.repo}` !== slug) return null;
     const week = this.progress.currentWeek();
-    return week.kind === 'ready' ? week.week.days.find((day) => day.date === this.clock.today()) : undefined;
+    return week.kind === 'ready' ? week.week : null;
   });
+
+  private readonly todayDay = computed(() => this.ownWeek()?.days.find((day) => day.date === this.clock.today()));
 
   constructor() {
     // The practice page never loads the summary itself; load the viewer's own only when nothing is loaded yet.

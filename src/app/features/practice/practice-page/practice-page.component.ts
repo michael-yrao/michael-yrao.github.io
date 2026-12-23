@@ -15,6 +15,7 @@ import { AuthService } from '../../../core/auth/auth.service';
 import { SessionClock } from '../../../core/clock/session-clock.service';
 import { CoachContextService,CoachPracticeSnapshot } from '../../../core/coach/coach-context.service';
 import { isCoachOwner } from '../../../core/data/site-links';
+import { nextReviewDates } from '../../../core/practice/next-review-dates';
 import {
   AttemptMeta,
   RATING_OPTIONS,
@@ -154,6 +155,8 @@ export class PracticePageComponent {
   readonly hasProblem = this.view.hasProblem;
   readonly title = this.view.title;
   readonly titleUrl = this.view.titleUrl;
+
+  protected readonly nextReviews = computed(() => nextReviewDates(this.todaySession.ownWeek(), this.number(), this.clock.today()));
 
   /** The Solution link: hidden while a live candidate lock names this problem. Re-reads
    *  storage whenever the problem number changes. */

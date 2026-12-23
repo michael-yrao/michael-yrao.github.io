@@ -192,6 +192,13 @@ export interface TechniqueRow {
   title: string;
 }
 
+/** Days from a rep on a schedule row to the review each rating would seat. */
+export interface NextGaps {
+  readonly clean: number;
+  readonly shaky: number;
+  readonly blank: number;
+}
+
 /** One row of the current week's Daily Schedule table (cse-progress gamify.py's
  *  parse_current_week_schedule()) — the "what do I do today" drill. `lcNumber` is null for
  *  a 🆕 intake row not yet scaffolded to a local solution file (no solution-walkthrough/
@@ -241,6 +248,9 @@ export interface ScheduleItem {
   /** True for a done row whose End cell holds `❔`: the rep is logged but its rating is pending
    *  (cse-progress gamify.py). Absent otherwise. */
   unrated?: boolean;
+  /** Days from a rep on this row to the review each rating would seat (cse-progress
+   *  fold_record.next_gaps); absent on done or still-held rows and on older contracts. */
+  nextGaps?: NextGaps | null;
 }
 
 export interface ScheduleDay {

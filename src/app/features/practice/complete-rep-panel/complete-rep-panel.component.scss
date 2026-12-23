@@ -148,6 +148,13 @@ $close-icon-size: 1.1rem;
   gap: var(--space-sm);
 }
 
+.rep__next {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
 .rep__fact {
   display: inline-flex;
   align-items: center;

@@ -262,6 +262,24 @@ describe('CompleteRepPanelComponent', () => {
     expect(root.querySelector('.rep__fact')).toBeNull();
   });
 
+  it.each([
+    {
+      name: 'set',
+      nextReviews: { clean: '2027-01-06', shaky: '2026-12-30', blank: '2026-12-24' },
+      times: [['2027-01-06', 'Jan 6'], ['2026-12-30', 'Dec 30'], ['2026-12-24', 'Dec 24']],
+    },
+    { name: 'null', nextReviews: null, times: [] },
+  ])('next review dates, $name', ({ nextReviews, times }) => {
+    const { fixture, root } = render(REFERENCE);
+
+    fixture.componentRef.setInput('nextReviews', nextReviews);
+    fixture.detectChanges();
+
+    expect(
+      Array.from(root.querySelectorAll('.rep__option time')).map((el) => [el.getAttribute('datetime'), el.textContent?.trim()]),
+    ).toEqual(times);
+  });
+
   it('saves the learner pick, not the proposal', () => {
     const { fixture, root, emitted } = render(REFERENCE, CHOICES, [], WRONG_RUNS_PROPOSAL);
     fill(fixture, 'O(n)', 'O(1)', [WHY, 'two counters']);

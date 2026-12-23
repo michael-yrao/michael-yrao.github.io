@@ -81,6 +81,9 @@
             </span>
           }
         }
+        @if (nextReviews(); as next) {
+          <time class="rep__next" [attr.datetime]="next[option.rating]" title="Next review">{{ shortMonthDay(next[option.rating]) }}</time>
+        }
       </label>
     }
   </fieldset>
