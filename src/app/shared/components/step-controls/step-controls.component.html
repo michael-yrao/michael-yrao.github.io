@@ -1,6 +1,6 @@
 <div class="controls">
+  <input class="controls__scrub" type="range" min="1" [max]="totalSteps()" [value]="currentStep() + 1" (input)="onScrub($event)" aria-label="Step" />
   <div class="controls__nav">
-    <button class="btn-ctrl po-btn po-btn--icon" (click)="goToStart()" [disabled]="atStart" title="Go to start" aria-label="First step"><app-icon name="skip-back" [size]="16" /></button>
     <button class="btn-ctrl po-btn po-btn--icon" (click)="stepBack()"  [disabled]="atStart" title="Step back (←)" aria-label="Step back"><app-icon name="step-back" [size]="16" /></button>
     <button
       class="btn-ctrl btn-ctrl--play po-btn"
@@ -11,7 +11,6 @@
       <app-icon [name]="isPlaying() ? 'pause' : 'play'" [size]="16" />
     </button>
     <button class="btn-ctrl po-btn po-btn--icon" (click)="stepForward()" [disabled]="atEnd" title="Step forward (→)" aria-label="Step forward"><app-icon name="step-forward" [size]="16" /></button>
-    <button class="btn-ctrl po-btn po-btn--icon" (click)="goToEnd()"    [disabled]="atEnd" title="Go to end" aria-label="Last step"><app-icon name="skip-forward" [size]="16" /></button>
     <button class="btn-ctrl po-btn po-btn--icon" (click)="onReset()" title="Reset" aria-label="Reset"><app-icon name="reset" [size]="16" /></button>
   </div>
 

@@ -87,6 +87,11 @@ export class StepControlsComponent implements OnDestroy {
     this.stepChange.emit(this.totalSteps() - 1);
   }
 
+  onScrub(event: Event): void {
+    this.pause();
+    this.stepChange.emit(Number((event.target as HTMLInputElement).value) - 1);
+  }
+
   togglePlay(): void {
     this.isPlaying() ? this.pause() : this.play();
   }

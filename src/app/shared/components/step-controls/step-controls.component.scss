@@ -9,6 +9,12 @@
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
 
+  &__scrub {
+    flex: 1 1 100%;
+    accent-color: var(--color-accent);
+    cursor: pointer;
+  }
+
   &__nav {
     display: flex;
     align-items: center;

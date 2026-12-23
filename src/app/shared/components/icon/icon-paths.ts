@@ -1,6 +1,6 @@
 export type IconName =
   | 'flame' | 'snowflake' | 'trophy' | 'cap' | 'check' | 'alert' | 'ban'
-  | 'search' | 'x' | 'circle' | 'half' | 'pause' | 'play' | 'skip-back' | 'skip-forward'
+  | 'search' | 'x' | 'circle' | 'half' | 'pause' | 'play' | 'skip-forward'
   | 'step-back' | 'step-forward' | 'reset' | 'chevron-left' | 'chevron-right' | 'chevron-down'
   | 'undo' | 'redo' | 'external' | 'info' | 'trend' | 'lock' | 'bulb' | 'clock' | 'memory'
   | 'sidebar' | 'terminal' | 'hexagon' | 'pick' | 'arrow-up' | 'square' | 'hash' | 'file' | 'pen';
@@ -25,7 +25,6 @@ export const ICON_PATHS: Readonly<Record<IconName, string>> = {
   half: CIRCLE,
   pause: 'M8 5v14M16 5v14',
   play: PLAY,
-  'skip-back': 'M19 20 9 12l10-8zM5 4v16',
   'skip-forward': 'M5 4l10 8-10 8zM19 4v16',
   'step-back': 'M15 18l-6-6 6-6',
   'step-forward': 'M9 18l6-6-6-6',
